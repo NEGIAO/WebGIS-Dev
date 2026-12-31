@@ -112,6 +112,14 @@ function summarizeAction(entry: any) {
         // 罗盘启用（V3.7.10）：只改罗盘，不移动地图
         case 'enable_compass':
             return `在当前中心启用风水罗盘${params.radiusMeters ? `（半径 ${params.radiusMeters} 米）` : ''}`;
+        case 'inspect_georef_pipeline':
+            return '预检 AI 影像重建参数与额度';
+        case 'run_georef_pipeline':
+            return `执行 AI 影像重建（${params.taskPreset || 'auto'}）`;
+        case 'resume_georef_pipeline':
+            return `续跑 AI 影像重建${params.fromStage ? `（从 ${params.fromStage}）` : ''}`;
+        case 'export_layer_tif':
+            return `导出 GeoTIFF（${params.layerId || params.rasterId || ''}）`;
         default:
             return entry.command;
     }
@@ -228,6 +236,15 @@ export function useAgentMapContext() {
         }
     }
 
+    /** 转发运行时桥的当前视口范围（只读） */
+    function getViewportExtent(): { minLon: number; minLat: number; maxLon: number; maxLat: number } | null {
+        try {
+            return runtimeBridge?.getViewportExtent?.() || null;
+        } catch {
+            return null;
+        }
+    }
+
     /** 转发运行时桥的 3D 测量结果（只读） */
     function getMeasureResult(): Record<string, any> {
         try {
@@ -257,6 +274,7 @@ export function useAgentMapContext() {
         resetMapContextSession,
         // 只读能力（V3.7.9）：图层清单与 3D 测量结果，供 Agent 工具调用
         listLayers,
+        getViewportExtent,
         getMeasureResult,
     };
 }

@@ -9,6 +9,7 @@ import type Map from 'ol/Map';
 import { createPresentationCommands } from './presentationCommands';
 import { fromLonLat } from 'ol/proj';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
+import { exportRasterLayerAsTif } from '@common/layer-tree/actions/rasterExportService';
 import {
     buildExportGeoJsonCommandResult,
     captureOlState,
@@ -50,6 +51,8 @@ export interface OlMapCommandAdapterOptions {
     soloLayer?: (layerId: string) => any;
     /** 图层导出 sink（返回 { name, text } 或 null） */
     exportLayerGeoJson?: (layerId: string) => any;
+    /** 栅格 GeoTIFF 源读取 sink（返回 { name, file?, data?, blob?, url? } 或 null） */
+    exportLayerTifSource?: (layerId: string) => any;
     /** 图层删除 sink（不可撤销） */
     removeLayer?: (layerId: string) => any;
 }
@@ -64,6 +67,7 @@ export function createOlMapCommandAdapter({
     zoomToLayer: zoomToLayerSink,
     soloLayer: soloLayerSink,
     exportLayerGeoJson: exportLayerGeoJsonSink,
+    exportLayerTifSource: exportLayerTifSourceSink,
     removeLayer: removeLayerSink,
 } = {} as OlMapCommandAdapterOptions) {
     const captureState = () => captureOlState(getMap?.(), getRuntimeState);
@@ -416,6 +420,28 @@ export function createOlMapCommandAdapter({
         return buildExportGeoJsonCommandResult({ id, text, layerName, limit, mode });
     }
 
+    async function exportLayerTif({ layerId } = {} as { layerId?: unknown }): Promise<MapCommandResult> {
+        const id = normalizeLayerIdArg(layerId);
+        if (!id) return { success: false, code: 'INVALID_ARGUMENT', message: 'layerId is required' };
+        if (typeof exportLayerTifSourceSink !== 'function') {
+            return { success: false, code: 'MAP_RUNTIME_NOT_READY', message: '2D raster export is not ready' };
+        }
+        const src = await exportLayerTifSourceSink(id);
+        if (!src) {
+            return { success: false, code: 'RASTER_SOURCE_NOT_FOUND', message: `图层 "${id}" 不是可导出的 GeoTIFF 栅格或不存在`, layerId: id };
+        }
+        const res = await exportRasterLayerAsTif(src);
+        return {
+            success: res.ok,
+            code: res.ok ? 'OK' : (res.reason || 'EXPORT_FAILED'),
+            downloaded: res.ok,
+            filename: res.filename,
+            sizeBytes: res.sizeBytes,
+            layerId: id,
+            message: res.message || (res.ok ? `已导出 ${res.filename}` : 'GeoTIFF 导出失败'),
+        };
+    }
+
     /**
      * 删除图层（不可撤销）。
      *
@@ -450,6 +476,7 @@ export function createOlMapCommandAdapter({
         zoomToLayer,
         soloLayer,
         exportLayerGeoJson,
+        exportLayerTif,
         removeLayer,
     };
 }

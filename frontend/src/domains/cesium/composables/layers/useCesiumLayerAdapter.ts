@@ -46,6 +46,7 @@ import {
 } from '../../utils/cesiumLayerSerialization';
 import { isCesiumVectorType } from '@cesium-domain/stores/cesiumLayerTypes';
 import type { StyledExportFeature } from '@common/layer-tree/actions/styledKmlExport';
+import { exportCesiumRasterAsTif } from '../../utils/cesiumRasterExport';
 import { copyTextToClipboard, downloadTextFile, sanitizeFileName } from '../../utils/browserIo';
 import {
     buildCesiumAttrDataset,
@@ -67,6 +68,7 @@ export interface UseCesiumLayerAdapterDeps {
     zoomToRemoteService: (serviceId: string) => any;
     getRsvcHandlers: () => {
         setMaterial?: (payload: any) => void;
+        setBrightness?: (payload: any) => void;
         reposition?: (payload: any) => void;
         stretchHeight?: (payload: any) => void;
     };
@@ -447,6 +449,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 base.extrusionFields = detectedFields;
                 base.extrusionField = typeof item.extrusionField === 'string' ? item.extrusionField : '';
             }
+            if (item.buildingBatch) {
+                base.materialMode = String(item.materialMode || item.buildingBatch.materialMode || 'gradient');
+            }
         }
         if (item.type === '3dtiles') {
             const rawInitial = Number.isFinite(item.currentBaseHeight)
@@ -458,7 +463,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 min: Math.max(Math.floor(center - 100), -10),
                 max: Math.max(Math.ceil(center + 100), Math.floor(center - 100) + 1),
             };
-            base.materialMode = String(item.materialMode || 'baimo');
+            base.materialMode = String(item.materialMode || 'gradient');
+            base.brightness = Number.isFinite(Number(item.brightness)) ? Number(item.brightness) : 1.0;
         } else if (item.type === 'gltf') {
             base.baseHeight = Number(item.modelHeightOffset) || 0;
         } else if (item.type === 'tif') {
@@ -708,6 +714,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         setMaterialMode(id: string, mode: string) {
             getRsvcHandlers().setMaterial?.({ id, mode });
         },
+        setBrightness(id: string, brightness: number) {
+            getRsvcHandlers().setBrightness?.({ id, brightness });
+        },
         async setExtrusionField(id: string, field: string) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
@@ -740,6 +749,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         : batch.setExtrusionField(normalizedField);
                     record.entity = batch.primitive;
                     record.extrusionField = normalizedField;
+                    record.materialMode = String(record.materialMode || batch.materialMode || 'gradient');
                     viewer?.scene?.requestRender?.();
                     message.success(
                         normalizedField
@@ -804,6 +814,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                     record.entity = upgraded.primitive;
                     record.extrusionField = normalizedField;
                     record.extrusionFields = upgraded.extrusionFields;
+                    record.materialMode = upgraded.materialMode || 'gradient';
                     presentation.sync();
                     viewer?.scene?.requestRender?.();
                     message.success(`已按字段「${normalizedField}」拉伸 ${upgraded.extrudedCount} 个面要素`);
@@ -1041,9 +1052,13 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             return null;
         },
         exportData(id: string, format: string) {
-            const shapes = collectLayerShapes(id);
             const record = cesiumLayersStore.getRecord(id);
             const normalizedFormat = String(format || 'geojson').toLowerCase();
+            if (normalizedFormat === 'tif') {
+                void exportCesiumRasterAsTif(findImportRecord(id), record, message);
+                return true;
+            }
+            const shapes = collectLayerShapes(id);
             const baseName = sanitizeFileName(record?.name || id, 'cesium-layer');
             const warnEmpty = (): false => {
                 message.warning(t('cesium.noCoordinates'));

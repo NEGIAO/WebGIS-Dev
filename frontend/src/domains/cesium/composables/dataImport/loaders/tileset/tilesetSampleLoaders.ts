@@ -1,7 +1,7 @@
 import { fitTilesetToTerrain } from './tilesetTerrainFit';
 import { applyTilesetMaterial } from './tilesetMaterial';
 import { ImportPipelineError } from '@common/data-import/pipeline/errors';
-import { withCesiumTilesetResourceBudget } from '../../../resourceBudget';
+import { STABLE_TILESET_DISPLAY_OPTIONS, withCesiumTilesetResourceBudget } from '../../../resourceBudget';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { loadGltfFromUrl } from '../gltfLoader';
 import { isViewerAlive } from '../../../../utils/viewerGuard';
@@ -62,7 +62,8 @@ export async function loadSampleTileset({
 
     const url = './tileset/city/tileset.json';
     const tileset = await loadSampleTilesetOrThrow(Cesium, url, '镇远古城', {
-        maximumScreenSpaceError: 10,
+        maximumScreenSpaceError: 4,
+        ...STABLE_TILESET_DISPLAY_OPTIONS,
     });
     if (!isViewerAlive(viewer)) {
         if (!tileset.isDestroyed?.()) tileset.destroy?.();
@@ -70,7 +71,7 @@ export async function loadSampleTileset({
     }
 
     viewer.scene.primitives.add(tileset);
-    applyTilesetMaterial(tileset, 'baimo', Cesium);
+    applyTilesetMaterial(tileset, 'gradient', Cesium);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, rootJsonUrl: url, message,
@@ -89,7 +90,7 @@ export async function loadSampleTileset({
         currentBaseHeight,
         fitResidual,
         terrainFitSamples: baseSamples,
-        materialMode: 'baimo',
+        materialMode: 'gradient',
     };
     loadedDataSources.value = [...loadedDataSources.value, record];
 

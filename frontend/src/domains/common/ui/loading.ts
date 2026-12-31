@@ -38,4 +38,37 @@ export function setLoadingProgressDetail(detail: LoadingProgressDetail, owner?: 
     appStore.setLoadingProgressDetail(detail, owner);
 }
 
+export {
+    showOverlay,
+    updateOverlay,
+    hideOverlay,
+    alertOverlay,
+    confirmOverlay,
+    promptOverlay,
+    setOverlayFieldValue,
+    overlayDialogState,
+    overlayPortalReady,
+    OVERLAY_PORTAL_ID,
+} from './overlayDialog';
+export type {
+    OverlayTone,
+    OverlaySize,
+    OverlayIcon,
+    OverlayButtonVariant,
+    OverlayChip,
+    OverlayStat,
+    OverlayRow,
+    OverlayChoice,
+    OverlayFieldOption,
+    OverlayField,
+    OverlayActionContext,
+    OverlayButton,
+    OverlayCloseReason,
+    OverlayDialogOptions,
+    OverlayDialogState,
+    OverlayHandle,
+    AlertOverlayOptions,
+    ConfirmOverlayOptions,
+    PromptOverlayOptions,
+} from './overlayDialog';
 export type { LoadingProgressDetail };

@@ -91,24 +91,30 @@ export const DOWNLOAD_SERVICE_BASE_URL: string = stripTrailingSlash(
 );
 
 /** 普通后端 API 请求超时（ms） */
-export const BACKEND_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_BACKEND_REQUEST_TIMEOUT_MS, 20000);
+export const BACKEND_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_BACKEND_REQUEST_TIMEOUT_MS, 40000);
 
 /**
  * 上传并等待服务端处理的请求超时（ms）。
  * 坐标回注需「上传整张图片 + 服务端解码/写 GeoTIFF + 下载结果文件」三步走完，
- * 线上跨区域链路上 3MB 图片就可能超过全局 20s；缺省 180000ms（3 分钟）。
+ * 线上跨区域链路上 3MB 图片就可能超过全局 40s；缺省 360000ms（6 分钟）。
  */
-export const UPLOAD_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_UPLOAD_REQUEST_TIMEOUT_MS, 180000);
+export const UPLOAD_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_UPLOAD_REQUEST_TIMEOUT_MS, 360000);
 
-/** Agent 对话请求超时（ms） */
-export const AGENT_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_AGENT_REQUEST_TIMEOUT_MS, 60000);
+/**
+ * AI 影像重建同步生图/回注请求超时（ms）。
+ * 须严格长于后端 GEOREF_AI_GENERATE_TIMEOUT_SECONDS（默认 360s），缺省 480000ms（8 分钟）。
+ */
+export const GEOREF_AI_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_GEOREF_AI_REQUEST_TIMEOUT_MS, 480000);
+
+/** Agent 对话请求超时（ms，须长于后端 AGENT_TIMEOUT_SECONDS=90s 及流式思考开销） */
+export const AGENT_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_AGENT_REQUEST_TIMEOUT_MS, 180000);
 
 /** 空间分析请求超时（ms） */
-export const SPATIAL_ANALYSIS_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_SPATIAL_ANALYSIS_TIMEOUT_MS, 30000);
+export const SPATIAL_ANALYSIS_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_SPATIAL_ANALYSIS_TIMEOUT_MS, 60000);
 
 /** 瓦片能力探测与请求超时（ms） */
-export const TILE_CAPABILITIES_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_TILE_CAPABILITIES_TIMEOUT_MS, 10000);
-export const TILE_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_TILE_REQUEST_TIMEOUT_MS, 15000);
+export const TILE_CAPABILITIES_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_TILE_CAPABILITIES_TIMEOUT_MS, 20000);
+export const TILE_REQUEST_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_TILE_REQUEST_TIMEOUT_MS, 30000);
 
 /**
  * 应用基础路径（Vite BASE_URL，即 vite.config.js 的 base 配置）。
@@ -129,7 +135,7 @@ export const ASSET_BASE_URL: string = withTrailingSlash(String(import.meta.env.B
 export const CESIUM_ASSET_BASE_URLS: string[] = parseCsvEnv(import.meta.env.VITE_CESIUM_ASSET_BASE_URLS, [
     `${ASSET_BASE_URL}cesium/`,
 ]);
-export const CESIUM_ASSET_ATTEMPT_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_CESIUM_ASSET_ATTEMPT_TIMEOUT_MS, 10000);
+export const CESIUM_ASSET_ATTEMPT_TIMEOUT_MS: number = parsePositiveNumber(import.meta.env.VITE_CESIUM_ASSET_ATTEMPT_TIMEOUT_MS, 20000);
 
 /** 公开第三方服务默认端点 */
 export const TIANDITU_API_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_TIANDITU_API_BASE_URL || 'https://api.tianditu.gov.cn'));

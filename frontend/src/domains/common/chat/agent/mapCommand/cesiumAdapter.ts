@@ -10,6 +10,7 @@ import { createPresentationCommands } from './presentationCommands';
 import type { Viewer } from 'cesium';
 import { olZoomToCesiumHeight } from '@common/utils/viewScaleConverter';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
+import { exportRasterLayerAsTif } from '@common/layer-tree/actions/rasterExportService';
 import {
     buildExportGeoJsonCommandResult,
     DEFAULT_TRANSITION_DURATION_MS,
@@ -52,6 +53,8 @@ export interface CesiumMapCommandAdapterOptions {
     soloLayer?: (layerId: string) => any;
     /** 3D 图层无头 GeoJSON 导出 sink（由 cesiumLayers store 注入） */
     exportLayerGeoJson?: (layerId: string) => any;
+    /** 3D GeoTIFF 源文件读取 sink（返回 { name, file } 或 null） */
+    exportLayerTifSource?: (layerId: string) => any;
     /** 3D 图层删除 sink（不可撤销） */
     removeLayer?: (layerId: string) => any;
 }
@@ -67,6 +70,7 @@ export function createCesiumMapCommandAdapter({
     zoomToLayer: zoomToLayerSink,
     soloLayer: soloLayerSink,
     exportLayerGeoJson: exportLayerGeoJsonSink,
+    exportLayerTifSource: exportLayerTifSourceSink,
     removeLayer: removeLayerSink,
 } = {} as CesiumMapCommandAdapterOptions) {
     const captureState = () => getRuntimeState?.() || null;
@@ -519,6 +523,28 @@ export function createCesiumMapCommandAdapter({
         });
     }
 
+    async function exportLayerTif({ layerId } = {} as { layerId?: unknown }): Promise<MapCommandResult> {
+        const id = normalizeLayerIdArg(layerId).replace(/^cesium:/, '');
+        if (!id) return { success: false, code: 'INVALID_ARGUMENT', message: 'layerId is required' };
+        if (typeof exportLayerTifSourceSink !== 'function') {
+            return { success: false, code: 'MAP_RUNTIME_NOT_READY', message: '3D raster export is not ready' };
+        }
+        const src = await exportLayerTifSourceSink(id);
+        if (!src || src.kind !== 'file' || !(src.file instanceof Blob)) {
+            return { success: false, code: 'RASTER_SOURCE_NOT_FOUND', message: `3D 图层 "${id}" 不是可导出的 GeoTIFF 栅格或缺少原始文件`, layerId: id };
+        }
+        const res = await exportRasterLayerAsTif({ name: src.name || id, file: src.file });
+        return {
+            success: res.ok,
+            code: res.ok ? 'OK' : (res.reason || 'EXPORT_FAILED'),
+            downloaded: res.ok,
+            filename: res.filename,
+            sizeBytes: res.sizeBytes,
+            layerId: id,
+            message: res.message || (res.ok ? `已导出 ${res.filename}` : 'GeoTIFF 导出失败'),
+        };
+    }
+
     /**
      * 删除 3D 图层（不可撤销）。
      */
@@ -551,6 +577,7 @@ export function createCesiumMapCommandAdapter({
         zoomToLayer,
         soloLayer,
         exportLayerGeoJson,
+        exportLayerTif,
         removeLayer,
     };
 }

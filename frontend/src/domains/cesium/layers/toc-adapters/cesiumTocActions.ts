@@ -130,6 +130,9 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
         case 'data-set-material':
             cesiumStore.setMaterialMode(id, String(readPayloadField(evt, 'mode') || 'none'));
             return true;
+        case 'data-set-brightness':
+            cesiumStore.setBrightness?.(id, Number(readPayloadField(evt, 'brightness') ?? 1));
+            return true;
         case 'data-set-extrusion-field':
             void Promise.resolve(
                 cesiumStore.setExtrusionField?.(id, String(readPayloadField(evt, 'field') ?? '')),

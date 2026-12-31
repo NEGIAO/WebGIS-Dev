@@ -7,6 +7,7 @@ import { TILE_PROXY_BASE_URL } from '@/config/publicRuntime';
 import { AGENT_BASEMAP_PRESET_IDS } from '@common/chat/agent/agentMapPresets';
 import { DEFAULT_SEARCH_ZOOM } from '@common/utils/mapDefaults';
 import { COMPASS_MECHANISM_PROMPT, COMPASS_KNOWLEDGE_PROMPT } from '@common/chat/constants/agentCapabilityRegistry';
+import { EXPORT_TIF_TOOL, GEOREF_SKILL_PROMPT, GEOREF_SKILL_TOOLS } from '@common/chat/skills/georefSkill';
 
 /**
  * 瓦片代理示例（写进 url 参数描述，让模型照样子构造）
@@ -519,16 +520,14 @@ export const AGENT_TOOLS = [
             },
         },
     },
+    EXPORT_TIF_TOOL,
+    ...GEOREF_SKILL_TOOLS,
 ];
 
 export function buildSystemPromptWithTools(toolNames?: ReadonlySet<string> | readonly string[]) {
-    // V3.7.16：罗盘交互机制从注册表按需注入——仅在工具集含 enable_compass 时发送。
-    // 原文逐字保留在 agentCapabilityRegistry.COMPASS_MECHANISM_PROMPT，避免措辞漂移。
-    const names = toolNames
-        ? (toolNames instanceof Set ? toolNames : new Set(toolNames))
-        : null;
-    const withCompass = !names || names.has('enable_compass');
-    const mechanism = withCompass ? COMPASS_MECHANISM_PROMPT : '';
+    const names = toolNames ? (toolNames instanceof Set ? toolNames : new Set(toolNames)) : null;
+    const mechanism = (!names || names.has('enable_compass')) ? COMPASS_MECHANISM_PROMPT : '';
+    const georefPrompt = (!names || names.has('run_georef_pipeline') || names.has('inspect_georef_pipeline')) ? GEOREF_SKILL_PROMPT : '';
 
     return `你是 WebGIS 地图助手 NEGIAO。涉及地图操作必须调用白名单工具，不要只描述。工具签名以 tools 参数为准。
 
@@ -545,6 +544,7 @@ AgentMapContextV1 给出当前 view/center/zoom 或相机、basemap、compassRad
 - 最终答复给出用户要的具体结果，不要说「工具已执行」这类占位语。
 ${COMPASS_KNOWLEDGE_PROMPT}
 ${mechanism}
+${georefPrompt}
 ## 降级格式
 \`\`\`tool_call
 {"name":"工具名","arguments":{}}
@@ -598,6 +598,11 @@ export function formatToolResultForLLM(toolName: string, result: Record<string, 
         'deleted',
         'sceneApplied',
         'geojson',
+        // AI 影像重建 Skill & GeoTIFF 导出结构化回执
+        'jobId', 'rasterId', 'estimate', 'platformConfig', 'hasCustomConfig',
+        'basemap', 'bbox', 'presets', 'raster', 'vector', 'warning',
+        'resumable', 'resumeFromStage', 'resumeExpiresInSec', 'lastResumableJob',
+        'quota', 'stageTimings', 'sizeBytes', 'loadedLayers', 'scaleAdvisory',
     ];
     const extras: Record<string, any> = {};
     for (const key of extraKeys) {

@@ -160,7 +160,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		abortActiveRequest(false);
 	};
 
-	const executeToolsAndUpdateUI = async (toolCalls: any[], assistantMsg: any, seq: number) => {
+    const executeToolsAndUpdateUI = async (toolCalls: any[], assistantMsg: any, seq: number, signal?: AbortSignal) => {
 		const list = deps.session.messages.value;
 		const statusStartedAt = Date.now();
 		const statusMsg: any = {
@@ -176,12 +176,23 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 			})),
 		};
 		list.push(statusMsg);
+		// 取入列后的响应式代理，保证流式阶段进度与完成态写入能触发 Vue 3 重渲染
+		const reactiveStatusMsg = list[list.length - 1] ?? statusMsg;
 
 		deps.messageListRef.value?.scrollToBottom(false);
-		const toolResults = await deps.agentExecutor.value.executeToolCalls(toolCalls);
-		if (seq !== requestSeq || !list.includes(statusMsg)) {
-			if (Array.isArray(statusMsg.toolCalls)) {
-				statusMsg.toolCalls.forEach((tc: any) => {
+		const toolResults = await deps.agentExecutor.value.executeToolCalls(toolCalls, {
+			signal,
+			onToolProgress: (idx: number, _name: string, progressMsg: string) => {
+				if (seq !== requestSeq || !Array.isArray(reactiveStatusMsg.toolCalls)) return;
+				const target = reactiveStatusMsg.toolCalls[idx];
+				if (target && target.status === 'executing') {
+					target.message = progressMsg;
+				}
+			},
+		});
+		if (seq !== requestSeq || !list.includes(reactiveStatusMsg)) {
+			if (Array.isArray(reactiveStatusMsg.toolCalls)) {
+				reactiveStatusMsg.toolCalls.forEach((tc: any) => {
 					if (tc?.status === 'executing') {
 						tc.status = 'error';
 						tc.message = tc.message || deps.t('chat.stopped');
@@ -193,8 +204,8 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		const totalDurationMs = Math.max(0, Date.now() - statusStartedAt);
 		const perToolFallback = toolCalls.length ? Math.round(totalDurationMs / toolCalls.length) : 0;
 
-		statusMsg.durationMs = totalDurationMs;
-		statusMsg.toolCalls = toolCalls.map((tc, idx) => {
+		reactiveStatusMsg.durationMs = totalDurationMs;
+		reactiveStatusMsg.toolCalls = toolCalls.map((tc, idx) => {
 			const result = toolResults[idx];
 			return {
 				name: tc.name,
@@ -289,7 +300,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		deps.config.lastCallCost = 0;
 
 		try {
-			const activeTools = selectToolsForMessage(userMsg);
+			const activeTools = selectToolsForMessage(userMsg, requestHistory.slice(-4));
 			const systemPrompt = buildSystemPromptWithTools(
 				new Set(activeTools.map((t: any) => t.function.name)),
 			);
@@ -347,6 +358,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 					finalToolCalls,
 					assistantMsg,
 					seq,
+					abort.signal,
 				);
 				if (seq !== requestSeq) return;
 
@@ -467,7 +479,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 					}
 					roundNo++;
 
-					const executed = await executeToolsAndUpdateUI(nextCalls, list[finalIdx], seq);
+					const executed = await executeToolsAndUpdateUI(nextCalls, list[finalIdx], seq, abort.signal);
 					if (seq !== requestSeq) return;
 					lastUserResultSummary = executed.userResultSummary;
 

@@ -112,7 +112,11 @@ const TOOL_REGISTRY: Record<string, string> = {
     zoom_to_layer: 'zoomToLayer',
     solo_layer: 'soloLayer',
     export_layer_geojson: 'exportLayerGeoJson',
+    export_layer_tif: 'exportLayerTif',
     remove_layer: 'removeLayer',
+    inspect_georef_pipeline: 'inspectGeorefPipeline',
+    run_georef_pipeline: 'runGeorefPipeline',
+    resume_georef_pipeline: 'resumeGeorefPipeline',
 };
 
 // ============================================================
@@ -137,7 +141,10 @@ export class AgentExecutor {
     }
 
     /** 执行单个工具调用 */
-    async executeToolCall(toolCall: AgentToolCall): Promise<ToolExecutionResult> {
+    async executeToolCall(
+        toolCall: AgentToolCall,
+        runtimeCtx?: { signal?: AbortSignal; onToolProgress?: (toolCallId: string, name: string, message: string) => void },
+    ): Promise<ToolExecutionResult> {
         const { id, name, arguments: args } = toolCall;
         const toolCallId = id || `tool_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -157,8 +164,18 @@ export class AgentExecutor {
         this.onToolStart({ toolCallId, name, arguments: args });
 
         try {
-            // 调用 GISCommander 对应方法
-            const result = await this.commander[commanderMethod](args || {});
+            // 调用 GISCommander 对应方法（长耗时 Skill 工具透传 signal 与进度回调）
+            const execCtx = runtimeCtx
+                ? {
+                      signal: runtimeCtx.signal,
+                      onProgress: runtimeCtx.onToolProgress
+                          ? (msg: string) => runtimeCtx.onToolProgress?.(toolCallId, name, msg)
+                          : undefined,
+                  }
+                : undefined;
+            const result = execCtx
+                ? await this.commander[commanderMethod](args || {}, execCtx)
+                : await this.commander[commanderMethod](args || {});
 
             // 通知 UI 工具执行完成
             this.onToolComplete({ toolCallId, name, result });
@@ -179,7 +196,10 @@ export class AgentExecutor {
      * 批量执行 tool_calls 数组
      * 多个工具按顺序串行执行，避免地图动画竞争（如 set_map_view -> set_view_center）
      */
-    async executeToolCalls(toolCalls: AgentToolCall[]): Promise<ToolExecutionResult[]> {
+    async executeToolCalls(
+        toolCalls: AgentToolCall[],
+        runtimeCtx?: { signal?: AbortSignal; onToolProgress?: (index: number, name: string, message: string) => void },
+    ): Promise<ToolExecutionResult[]> {
         if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
             return [];
         }
@@ -187,9 +207,22 @@ export class AgentExecutor {
         // Map mutations are intentionally serialized. This preserves call order for
         // sequences such as set_map_view -> set_view_center and avoids animation races.
         const results: ToolExecutionResult[] = [];
-        for (const toolCall of toolCalls) {
+        for (let idx = 0; idx < toolCalls.length; idx++) {
+            const toolCall = toolCalls[idx];
             try {
-                results.push(await this.executeToolCall(toolCall));
+                results.push(
+                    await this.executeToolCall(
+                        toolCall,
+                        runtimeCtx
+                            ? {
+                                  signal: runtimeCtx.signal,
+                                  onToolProgress: runtimeCtx.onToolProgress
+                                      ? (_id, name, msg) => runtimeCtx.onToolProgress?.(idx, name, msg)
+                                      : undefined,
+                              }
+                            : undefined,
+                    ),
+                );
             } catch (error: unknown) {
                 const msg = error instanceof Error ? error.message : 'unknown error';
                 results.push({

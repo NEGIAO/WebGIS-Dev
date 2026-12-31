@@ -277,7 +277,7 @@ async def _iter_upstream_chat_events(
 
     timeout = httpx.Timeout(
         connect=10.0,
-        read=float(max(int(timeout_seconds), 60)),
+        read=float(max(int(timeout_seconds), 120)),
         write=10.0,
         pool=10.0,
     )

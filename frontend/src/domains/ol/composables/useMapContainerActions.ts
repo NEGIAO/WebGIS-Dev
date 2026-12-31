@@ -241,6 +241,27 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         }
     }
 
+    function exportUserLayerRasterSource(payload: { layerId?: string } = {}): {
+        name: string;
+        file?: Blob | null;
+        data?: ArrayBuffer | null;
+        blob?: Blob | null;
+        url?: string | null;
+    } | null {
+        const layerId = String(payload?.layerId || '').trim();
+        if (!layerId) return null;
+        const target = userDataLayers.find((item) => String(item?.id) === layerId);
+        if (!target || !/^(tiff?)$/i.test(String(target.type || ''))) return null;
+        const meta = target.metadata || {};
+        return {
+            name: String(target.name || meta.transferFile?.name || 'raster'),
+            file: meta.transferFile instanceof Blob ? meta.transferFile : null,
+            data: meta.transferData instanceof ArrayBuffer ? meta.transferData : null,
+            blob: meta.transferBlob instanceof Blob ? meta.transferBlob : null,
+            url: meta.transferUrl ? String(meta.transferUrl) : null,
+        };
+    }
+
     /**
      * 用户图层重命名（TOC 右键「重命名」/ 双击行名的统一落地入口）
      */
@@ -297,6 +318,7 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         exportLayerCoordinates,
         exportUserLayerGeoJSON,
         exportUserLayerFor3D,
+        exportUserLayerRasterSource,
         renameUserLayer,
         getMapExtent,
     };

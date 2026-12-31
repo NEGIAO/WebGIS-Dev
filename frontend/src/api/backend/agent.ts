@@ -159,17 +159,34 @@ async function agentChatStream(
     const timeoutController = new AbortController();
     let timedOut = false;
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-    const timeoutId = setTimeout(() => {
+    // 流式空闲超时 + 外层总时长上限（2× AGENT_REQUEST_TIMEOUT_MS）：持续吐字时自动续期，避免长思考/工具链路误超时
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const armIdleTimeout = () => {
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        timeoutId = setTimeout(() => {
+            timedOut = true;
+            timeoutController.abort();
+        }, AGENT_REQUEST_TIMEOUT_MS);
+    };
+    const maxTimeoutId = setTimeout(() => {
         timedOut = true;
         timeoutController.abort();
-    }, AGENT_REQUEST_TIMEOUT_MS);
+    }, AGENT_REQUEST_TIMEOUT_MS * 2);
+    const clearAllTimeouts = () => {
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+            timeoutId = null;
+        }
+        clearTimeout(maxTimeoutId);
+    };
+    armIdleTimeout();
     const onExternalAbort = () => {
         timeoutController.abort();
         void reader?.cancel().catch(() => {});
     };
     if (handlers.signal) {
         if (handlers.signal.aborted) {
-            clearTimeout(timeoutId);
+            clearAllTimeouts();
             timeoutController.abort();
         } else {
             handlers.signal.addEventListener('abort', onExternalAbort, { once: true });
@@ -184,7 +201,7 @@ async function agentChatStream(
             signal: timeoutController.signal,
         });
     } catch (fetchErr: any) {
-        clearTimeout(timeoutId);
+        clearAllTimeouts();
         handlers.signal?.removeEventListener('abort', onExternalAbort);
         if (timedOut) {
             const timeoutError: any = new Error('Agent request timed out');
@@ -195,7 +212,7 @@ async function agentChatStream(
         throw fetchErr;
     }
     if (!resp.ok || !resp.body) {
-        clearTimeout(timeoutId);
+        clearAllTimeouts();
         handlers.signal?.removeEventListener('abort', onExternalAbort);
         let detail = `HTTP ${resp.status}`;
         let detailCode = '';
@@ -327,6 +344,7 @@ async function agentChatStream(
                 break;
             }
             buffer += decoder.decode(value, { stream: true });
+            armIdleTimeout();
             buffer = buffer.replace(/\r\n/g, '\n');
             let frameEnd: number;
             while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
@@ -345,7 +363,7 @@ async function agentChatStream(
         }
         throw streamErr;
     } finally {
-        clearTimeout(timeoutId);
+        clearAllTimeouts();
         handlers.signal?.removeEventListener('abort', onExternalAbort);
         try {
             await reader?.cancel();

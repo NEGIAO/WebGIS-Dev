@@ -15,7 +15,7 @@
  */
 
 import { toRaw } from 'vue';
-import { applyTilesetMaterial } from './loaders/tileset/tilesetMaterial';
+import { applyTilesetBrightness, applyTilesetMaterial } from './loaders/tileset/tilesetMaterial';
 
 import {
     applyVectorDataSourceOpacity,
@@ -59,6 +59,15 @@ export function setTilesetMaterialMode(Cesium: any, record: any, mode: string): 
     const state = getTilesetState(entity, record);
     state.mode = String(mode || 'none');
     applyTilesetMaterial(entity, state.mode, Cesium, state.alpha);
+}
+
+/**
+ * 设置 3D Tiles 环境光亮度系数（ImageBasedLighting）
+ */
+export function setTilesetBrightness(Cesium: any, record: any, brightness: number): void {
+    const entity = toRaw(record?.tileset || record?.entity);
+    if (!Cesium || !entity) return;
+    applyTilesetBrightness(entity, brightness, Cesium);
 }
 
 /** rAF 合并挂起表：WeakMap<DataSource, { alpha, scheduled }> */

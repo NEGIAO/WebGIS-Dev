@@ -1,4 +1,3 @@
-import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：左侧控制面板（图层 / 新闻 / 绘制 / 测量 / 标注 / 更多 / 行政区 / 下载 / 分析 / 日志）
  * 日    期：2026/11/13（范式化改造）
@@ -11,8 +10,10 @@ import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import { useMessage } from '@common/shell/useMessage';
 import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import { useLocale } from '@common/app/useLocale';
+import { hideOverlay, showOverlay } from '@common/ui/loading';
 import {
 	Activity,
+	Bot,
 	Boxes,
 	Columns2,
 	Download,
@@ -73,13 +74,13 @@ export type ControlsPanelProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
 	name: 'ControlsPanel',
 	components: {
-        ThemedSelect,
 		AdministrativeDivisionPanel,
 		CesiumDrawMeasurePanel,
 		DrawPanel,
 		MeasurePanel,
 		SpatialAnalysisPanel,
 		Activity,
+		Bot,
 		Boxes,
 		Columns2,
 		Download,
@@ -135,7 +136,7 @@ export class Instance {
 	public measurePanelVisible = ref(false);
 	public spatialPanelVisible = ref(false);
 
-	// ── 卷帘对话框 ──
+	// ── 卷帘对话框（统一复用 GlobalLoading 遮罩） ──
 	public swipeSupportedBasemaps = SWIPE_SUPPORTED_BASEMAPS;
 	public showSwipeDialog = ref(false);
 	public leftBasemap = ref(SWIPE_SUPPORTED_BASEMAPS[0]?.value || '');
@@ -143,6 +144,7 @@ export class Instance {
 	public leftCustomUrl = ref('');
 	public rightCustomUrl = ref('');
 	public swipeMode = ref('horizontal');
+	private swipeOverlayId = '';
 
 	private message: ReturnType<typeof useMessage>;
 	private appStore: ReturnType<typeof useAppStore>;
@@ -210,6 +212,11 @@ export class Instance {
 		});
 		onBeforeUnmount(() => {
 			unbind();
+			if (this.swipeOverlayId) {
+				const id = this.swipeOverlayId;
+				this.swipeOverlayId = '';
+				hideOverlay(id, 'action');
+			}
 		});
 		for (const [id, visRef] of floatMap) {
 			watch(visRef, (open) => {
@@ -284,6 +291,7 @@ export class Instance {
 	/** 侧栏菜单项：label 随语言切换 */
 	public menuItems = computed(() => [
 		{ id: 'layers', label: this.t('controls.layers'), icon: Layers, action: 'toggleLayers' },
+		{ id: 'ai', label: this.t('controls.aiAssistant'), icon: Bot, action: 'toggleAi' },
 		{ id: 'news', label: this.t('controls.news'), icon: Newspaper, action: 'toggleNews' },
 		{ id: 'draw', label: this.t('controls.draw'), icon: Pencil, action: 'toggleDraw' },
 		{ id: 'measure', label: this.t('controls.measure'), icon: Ruler, action: 'toggleMeasure' },
@@ -332,14 +340,19 @@ export class Instance {
 			return;
 		}
 
-		// layers/news/download 的高亮由 emit 的结果决定（二次点击收起时取消高亮）
-		if (!['toggleLayers', 'toggleNews', 'toggleDownload'].includes(currentItem.action)) {
+		// layers/news/download/ai 的高亮由 emit 的结果决定（二次点击收起时取消高亮）
+		if (!['toggleLayers', 'toggleNews', 'toggleDownload', 'toggleAi'].includes(currentItem.action)) {
 			this.activeId.value = id;
 		}
 
 		this.closeIrrelevantPanels(id);
 
 		switch (currentItem.action) {
+			case 'toggleAi':
+				this.emit('toggle-tab', 'chat');
+				this.activeId.value = this.isSidePanelCollapsed.value ? 'layers' : 'ai';
+				break;
+
 			case 'toggleNews':
 				this.emit('toggle-tab', 'info');
 				// emit 同步执行父组件 handleControlsToggleTab（决定展开/收起），据此同步高亮
@@ -407,7 +420,7 @@ export class Instance {
 					const sharedUrl = String(this.props.customBasemapUrl || '').trim();
 					if (!this.leftCustomUrl.value) this.leftCustomUrl.value = sharedUrl;
 					if (!this.rightCustomUrl.value) this.rightCustomUrl.value = sharedUrl;
-					this.showSwipeDialog.value = true;
+					this.openSwipeOverlay();
 				}
 				break;
 
@@ -498,12 +511,102 @@ export class Instance {
 
 	//#endregion
 
-	//#region 卷帘对话框
+	//#region 卷帘对话框（GlobalLoading 统一遮罩）
 
-	public confirmSwipeConfig = () => {
+	private openSwipeOverlay = () => {
+		this.showSwipeDialog.value = true;
+		const basemapOptions = this.swipeSupportedBasemaps.map((opt: any) => ({
+			value: String(opt.value),
+			label: String(opt.label),
+		}));
+
+		const handle = showOverlay({
+			id: 'controls-swipe-config',
+			title: this.t('controls.swipeDialogTitle'),
+			icon: 'sliders',
+			tone: 'brand',
+			size: 'sm',
+			fields: [
+				{
+					key: 'leftBasemap',
+					type: 'select',
+					label: this.t('controls.leftBasemap'),
+					value: this.leftBasemap.value,
+					options: basemapOptions,
+				},
+				{
+					key: 'leftCustomUrl',
+					type: 'url',
+					placeholder: 'XYZ / WMTS URL',
+					value: this.leftCustomUrl.value,
+					visibleWhen: (values) => values.leftBasemap === 'custom',
+				},
+				{
+					key: 'rightBasemap',
+					type: 'select',
+					label: this.t('controls.rightBasemap'),
+					value: this.rightBasemap.value,
+					options: basemapOptions,
+				},
+				{
+					key: 'rightCustomUrl',
+					type: 'url',
+					placeholder: 'XYZ / WMTS URL',
+					value: this.rightCustomUrl.value,
+					visibleWhen: (values) => values.rightBasemap === 'custom',
+				},
+				{
+					key: 'swipeMode',
+					type: 'segmented',
+					label: this.t('controls.swipeMode'),
+					value: this.swipeMode.value,
+					options: [
+						{ value: 'horizontal', label: `↔ ${this.t('controls.horizontal')}` },
+						{ value: 'vertical', label: `↕ ${this.t('controls.vertical')}` },
+					],
+				},
+			],
+			buttons: [
+				{
+					id: 'cancel',
+					label: this.t('common.cancel'),
+					variant: 'secondary',
+					onClick: () => {
+						this.swipeOverlayId = '';
+						this.cancelSwipeDialog();
+					},
+				},
+				{
+					id: 'confirm',
+					label: this.t('controls.enableCompare'),
+					variant: 'primary',
+					icon: 'sliders',
+					closeOnClick: false,
+					onClick: (values) => {
+						this.leftBasemap.value = values.leftBasemap || '';
+						this.rightBasemap.value = values.rightBasemap || '';
+						this.leftCustomUrl.value = values.leftCustomUrl || '';
+						this.rightCustomUrl.value = values.rightCustomUrl || '';
+						this.swipeMode.value = values.swipeMode === 'vertical' ? 'vertical' : 'horizontal';
+						const ok = this.confirmSwipeConfig();
+						if (!ok) return false;
+						this.swipeOverlayId = '';
+						return true;
+					},
+				},
+			],
+			onClose: () => {
+				this.swipeOverlayId = '';
+				this.cancelSwipeDialog();
+			},
+		});
+		this.swipeOverlayId = handle.id;
+	};
+
+	public confirmSwipeConfig = (): boolean => {
 		if (!this.leftBasemap.value || !this.rightBasemap.value) {
 			this.message.warning(this.t('controls.swipeSelectDifferent'));
-			return;
+			return false;
 		}
 
 		if (
@@ -514,16 +617,16 @@ export class Instance {
 			// 两个 custom URL 不同，允许比较两张动态影像
 		} else if (this.leftBasemap.value === this.rightBasemap.value) {
 			this.message.warning(this.t('controls.swipeSameBasemap'));
-			return;
+			return false;
 		}
 
 		if (this.leftBasemap.value === 'custom' && !this.leftCustomUrl.value.trim()) {
 			this.message.warning('请输入左侧自定义底图 URL');
-			return;
+			return false;
 		}
 		if (this.rightBasemap.value === 'custom' && !this.rightCustomUrl.value.trim()) {
 			this.message.warning('请输入右侧自定义底图 URL');
-			return;
+			return false;
 		}
 
 		this.emit('enable-basemap-swipe', {
@@ -535,16 +638,27 @@ export class Instance {
 		});
 
 		this.showSwipeDialog.value = false;
+		if (this.swipeOverlayId) {
+			const id = this.swipeOverlayId;
+			this.swipeOverlayId = '';
+			hideOverlay(id, 'action');
+		}
 		this.message.success(
 			this.t('controls.swipeLoading', {
 				left: this.getBasemapLabel(this.leftBasemap.value),
 				right: this.getBasemapLabel(this.rightBasemap.value),
 			})
 		);
+		return true;
 	};
 
 	public cancelSwipeDialog = () => {
 		this.showSwipeDialog.value = false;
+		if (this.swipeOverlayId) {
+			const id = this.swipeOverlayId;
+			this.swipeOverlayId = '';
+			hideOverlay(id, 'action');
+		}
 		// 仅关闭弹窗并回退到已持久化的上次选择，不清空自定义 URL 与底图选择
 		this.syncSwipeDialogFromPreferences();
 	};

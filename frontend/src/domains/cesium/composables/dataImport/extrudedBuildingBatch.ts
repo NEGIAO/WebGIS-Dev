@@ -23,9 +23,12 @@ import {
     type ExtrudedBuildingGeometryData,
 } from './buildingBatchGeometry';
 import {
+    BUILDING_BATCH_FRAGMENT_SHADER,
+    BUILDING_BATCH_VERTEX_SHADER,
     buildAutoBuildingThematicPresentation,
     computeBuildingFeatureColors,
     isBuildingDocumentClassified,
+    resolveBuildingMaterialModeId,
 } from './buildingBatchStyling';
 import {
     sampleBuildingBatchTerrain,
@@ -50,109 +53,12 @@ export {
     type ExtrudedBuildingGeometryData,
 };
 
-/** 扁平状态微抬升（米）：椭球 / 真地形下压平态防 z-fighting。 */
-const FLAT_ROOF_LIFT_ELLIPSOID_METERS = 0.25;
-const FLAT_ROOF_LIFT_TERRAIN_METERS = 0.65;
-const FLOOR_HEIGHT_METERS = 3.2;
-
-const BUILDING_BATCH_VERTEX_SHADER = /* glsl */ `
-in vec3 position3DHigh;
-in vec3 position3DLow;
-in vec3 normal;
-in vec3 upDir;
-in float extrudeHeight;
-in float baseHeight;
-in vec4 featureColor;
-in float featureIdx;
-in float batchId;
-
-uniform float u_extrudeScale;
-uniform float u_terrainActive;
-uniform float u_terrainOffset;
-
-out vec3 v_normalEC;
-out float v_isRoof;
-out float v_isWall;
-out vec4 v_color;
-out float v_featureIdx;
-out float v_absHeight;
-out float v_heightRatio;
-
-void main()
-{
-    vec4 p = czm_computePosition();
-    float lift = (u_extrudeScale < 0.001)
-        ? (u_terrainActive > 0.5 ? ${FLAT_ROOF_LIFT_TERRAIN_METERS.toFixed(2)} : ${FLAT_ROOF_LIFT_ELLIPSOID_METERS.toFixed(2)})
-        : 0.0;
-    float extH = extrudeHeight * u_extrudeScale;
-    float h = baseHeight * u_terrainActive + u_terrainOffset + extH + lift;
-    p.xyz += upDir * h;
-    vec3 nWorld = normalize(normal);
-    float upDot = dot(nWorld, normalize(upDir));
-    v_isRoof = step(0.5, upDot);
-    v_isWall = 1.0 - v_isRoof;
-    v_normalEC = czm_normal * nWorld;
-    v_color = featureColor;
-    v_featureIdx = featureIdx;
-    v_absHeight = extH;
-    v_heightRatio = step(0.001, extrudeHeight);
-    gl_Position = czm_modelViewProjectionRelativeToEye * p;
-}
-`;
-
-const BUILDING_BATCH_FRAGMENT_SHADER = /* glsl */ `
-uniform vec4 u_color;
-uniform float u_extrudeScale;
-uniform float u_selectedFeatureIdx;
-uniform vec4 u_highlightColor;
-
-in vec3 v_normalEC;
-in float v_isRoof;
-in float v_isWall;
-in vec4 v_color;
-in float v_featureIdx;
-in float v_absHeight;
-in float v_heightRatio;
-
-void main()
-{
-    if (u_extrudeScale < 0.001 && v_isWall > 0.5) {
-        discard;
-    }
-    vec3 n = normalize(v_normalEC);
-    n = faceforward(n, vec3(0.0, 0.0, 1.0), -n);
-    float ndl = max(dot(n, normalize(czm_lightDirectionEC)), 0.0);
-    // 天光半球 + 太阳主光 + 立面底部微 AO
-    float baseShade = mix(0.60 + 0.32 * ndl, 0.80 + 0.20 * ndl, v_isRoof);
-    float contactAo = mix(mix(0.84, 1.0, clamp(v_heightRatio, 0.0, 1.0)), 1.0, v_isRoof);
-    float shade = baseShade * contactAo;
-
-    // 拉伸态立面抗锯齿轻楼层韵律线（±3.5%，远景随导数自动渐隐防摩尔纹）
-    #if __VERSION__ >= 300
-    if (u_extrudeScale > 0.5 && v_isWall > 0.5) {
-        float floorCoord = v_absHeight / ${FLOOR_HEIGHT_METERS.toFixed(1)};
-        float fw = max(fwidth(floorCoord), 1e-4);
-        float fade = 1.0 - smoothstep(0.22, 0.65, fw);
-        float frac = abs(fract(floorCoord) - 0.5);
-        float line = 1.0 - smoothstep(0.42, 0.5, frac);
-        shade *= (1.0 - 0.035 * line * fade);
-    }
-    #endif
-
-    vec3 baseRgb = v_color.rgb * u_color.rgb;
-    vec3 lit = baseRgb * clamp(shade, 0.0, 1.06);
-    float isSelected = (u_selectedFeatureIdx >= 0.0) ? (1.0 - step(0.5, abs(v_featureIdx - u_selectedFeatureIdx))) : 0.0;
-    vec3 finalRgb = mix(lit, mix(lit, u_highlightColor.rgb, 0.55) * 1.08, isSelected);
-    float finalAlpha = mix(u_color.a, max(u_color.a, 0.92), isSelected);
-    out_FragColor = vec4(clamp(finalRgb, 0.0, 1.0), finalAlpha);
-}
-`;
-
 export interface BuildingBatchUniformState {
     extrudeScale: number;
     terrainOffset: number;
     terrainActive: number;
     selectedFeatureIndex: number;
+    materialMode: string;
     classified: boolean;
     color: any;
     translucent: boolean;
@@ -167,9 +73,11 @@ export interface BuildingBatchHandle {
     readonly extrusionFields: string[];
     readonly activeField: string;
     readonly builtField: string;
+    readonly materialMode: string;
     readonly boundingSphere: any;
     readonly bounds: BuildingBatchBounds | null;
     setExtrusionField: (field: string) => { extrudedCount: number; rebuilt: boolean };
+    setMaterialMode: (mode: string) => void;
     setFillColor: (cssColor: string, opacity?: number) => void;
     setOpacity: (opacity: number) => void;
     setVisible: (visible: boolean) => void;
@@ -195,6 +103,18 @@ function resolveColor(Cesium: any, cssColor: string, opacity: number): any {
     return new Cesium.Color(base.red, base.green, base.blue, alpha);
 }
 
+function computeMaxExtrudeHeight(heights: Float32Array): number {
+    const positive: number[] = [];
+    for (let i = 0; i < heights.length; i += 1) {
+        if (heights[i] > 0 && Number.isFinite(heights[i])) positive.push(heights[i]);
+    }
+    if (!positive.length) return 30;
+    positive.sort((a, b) => a - b);
+    // 取 p95 并钳位至 [10, 160]m，避免个别超高层把整片低层建筑压成单一深蓝色
+    const p95 = positive[Math.min(positive.length - 1, Math.floor((positive.length - 1) * 0.95))];
+    return Math.min(160, Math.max(10, p95));
+}
+
 function buildPrimitiveFromData(
     data: ExtrudedBuildingGeometryData,
     Cesium: any,
@@ -203,8 +123,10 @@ function buildPrimitiveFromData(
     terrainActive: number,
     terrainOffset: number,
     selectedFeatureIndex: number,
+    materialMode: string,
     primitiveName?: string,
 ): { primitive: any; boundingSphere: any } {
+    const boundingSphere = Cesium.BoundingSphere.fromVertices(data.positions);
     const geometry = new Cesium.Geometry({
         attributes: {
             position: new Cesium.GeometryAttribute({
@@ -246,7 +168,7 @@ function buildPrimitiveFromData(
         },
         indices: data.indices,
         primitiveType: Cesium.PrimitiveType.TRIANGLES,
-        boundingSphere: Cesium.BoundingSphere.fromVertices(data.positions),
+        boundingSphere,
     });
 
     const translucent = Number(color?.alpha ?? 1) < 0.999;
@@ -260,12 +182,16 @@ function buildPrimitiveFromData(
         fragmentShaderSource: BUILDING_BATCH_FRAGMENT_SHADER,
         renderState: { depthTest: { enabled: true }, depthMask: !translucent, cull },
     });
+    const origin = boundingSphere?.center || { x: 0, y: 0, z: 0 };
     (appearance as any).uniforms = {
         u_extrudeScale: extrudeScale,
         u_terrainActive: terrainActive,
         u_terrainOffset: terrainOffset,
         u_selectedFeatureIdx: selectedFeatureIndex,
         u_highlightColor: new Cesium.Color(1.0, 0.78, 0.18, 1.0),
+        u_materialMode: resolveBuildingMaterialModeId(materialMode),
+        u_maxExtrudeHeight: computeMaxExtrudeHeight(data.featureExtrudeHeights),
+        u_batchOriginHigh: new Cesium.Cartesian3(origin.x, origin.y, origin.z),
         u_color: color,
     };
 
@@ -392,6 +318,9 @@ export function createExtrudedBuildingBatch({
     let currentTerrainOffset = 0;
     let terrainActive = 0;
     let selectedFeatureIndex = -1;
+    let classified = isBuildingDocumentClassified(presentation);
+    // 传入专题分类或显式样式时默认保留真实颜色，避免被高度渐变着色器覆盖
+    let currentMaterialMode = presentation ? 'none' : 'gradient';
     let terrainEpoch = 0;
     let disposed = false;
     let lastAppliedDoc: StyleDocument | null = presentation ?? null;
@@ -399,7 +328,6 @@ export function createExtrudedBuildingBatch({
     let cachedBaseHeights: Float32Array | null = null;
     let cachedSkirtBottoms: Float32Array | null = null;
     let cachedFeatureColors: Uint8Array | null = null;
-    let classified = isBuildingDocumentClassified(presentation);
     if (classified && presentation) {
         cachedFeatureColors = computeBuildingFeatureColors(features, presentation, Cesium);
     } else if (presentation) {
@@ -414,7 +342,7 @@ export function createExtrudedBuildingBatch({
     const currentUniformColor = () => resolveColor(Cesium, classified ? 'rgb(255, 255, 255)' : currentColorCss, currentOpacity);
 
     let { primitive, boundingSphere } = buildPrimitiveFromData(
-        geomData, Cesium, currentUniformColor(), activeField ? 1 : 0, terrainActive, currentTerrainOffset, selectedFeatureIndex, primitiveName,
+        geomData, Cesium, currentUniformColor(), activeField ? 1 : 0, terrainActive, currentTerrainOffset, selectedFeatureIndex, currentMaterialMode, primitiveName,
     );
     rawViewer?.scene?.primitives?.add?.(primitive);
 
@@ -427,7 +355,7 @@ export function createExtrudedBuildingBatch({
         const wasShown = oldPrimitive?.show !== false;
         const nameToKeep = oldPrimitive?.name || primitiveName;
         const built = buildPrimitiveFromData(
-            nextData, Cesium, currentUniformColor(), activeField ? 1 : 0, terrainActive, currentTerrainOffset, selectedFeatureIndex, nameToKeep,
+            nextData, Cesium, currentUniformColor(), activeField ? 1 : 0, terrainActive, currentTerrainOffset, selectedFeatureIndex, currentMaterialMode, nameToKeep,
         );
         primitive = built.primitive;
         boundingSphere = built.boundingSphere;
@@ -459,6 +387,7 @@ export function createExtrudedBuildingBatch({
         extrusionFields,
         get activeField() { return activeField; },
         get builtField() { return builtField; },
+        get materialMode() { return currentMaterialMode; },
         get boundingSphere() { return boundingSphere; },
         get bounds() { return geomData.bounds; },
 
@@ -489,12 +418,27 @@ export function createExtrudedBuildingBatch({
             return { extrudedCount: geomData.extrudedCount, rebuilt: true };
         },
 
+        setMaterialMode(mode: string) {
+            if (disposed || rawViewer?.isDestroyed?.()) return;
+            currentMaterialMode = String(mode || 'none');
+            if (primitive?.appearance?.uniforms) {
+                primitive.appearance.uniforms.u_materialMode = resolveBuildingMaterialModeId(currentMaterialMode);
+                requestRender();
+            }
+        },
+
         setFillColor(cssColor: string, nextOpacity?: number) {
             if (disposed || rawViewer?.isDestroyed?.()) return;
             lastAppliedDoc = null;
             if (cssColor) currentColorCss = cssColor;
             if (nextOpacity !== undefined && Number.isFinite(nextOpacity)) {
                 currentOpacity = Math.min(1, Math.max(0, nextOpacity));
+            }
+            if (currentMaterialMode === 'gradient') {
+                currentMaterialMode = 'none';
+                if (primitive?.appearance?.uniforms) {
+                    primitive.appearance.uniforms.u_materialMode = resolveBuildingMaterialModeId('none');
+                }
             }
             if (classified) {
                 classified = false;
@@ -534,6 +478,12 @@ export function createExtrudedBuildingBatch({
             if (!nextClassified) {
                 const resolved = resolvePresentation(document);
                 currentColorCss = resolved.symbol.fillColor || currentColorCss;
+                if (currentMaterialMode === 'gradient') {
+                    currentMaterialMode = 'none';
+                    if (primitive?.appearance?.uniforms) {
+                        primitive.appearance.uniforms.u_materialMode = resolveBuildingMaterialModeId('none');
+                    }
+                }
                 if (classified) {
                     classified = false;
                     cachedFeatureColors = null;
@@ -545,6 +495,7 @@ export function createExtrudedBuildingBatch({
                 return;
             }
             classified = true;
+            currentMaterialMode = 'none';
             cachedFeatureColors = computeBuildingFeatureColors(features, document, Cesium);
             applyPerFeatureColors(geomData, cachedFeatureColors);
             replacePrimitive(geomData);
@@ -650,6 +601,7 @@ export function createExtrudedBuildingBatch({
                 terrainOffset: Number(u.u_terrainOffset ?? 0),
                 terrainActive: Number(u.u_terrainActive ?? 0),
                 selectedFeatureIndex: Number(u.u_selectedFeatureIdx ?? -1),
+                materialMode: currentMaterialMode,
                 classified,
                 color: u.u_color,
                 translucent: Boolean(primitive?.appearance?.translucent),

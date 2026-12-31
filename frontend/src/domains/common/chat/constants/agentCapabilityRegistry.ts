@@ -14,6 +14,8 @@
  * 本注册表承载：分组、触发关键词（派生 router）、交互机制（按需注入 Prompt）。
  */
 
+import { GEOREF_SKILL_TOOL_NAMES, GEOREF_SKILL_TRIGGERS } from '@common/chat/skills/georefSkill';
+
 /** 工具分组：与 agentToolRouter 的分组一一对应 */
 export type CapabilityGroup =
     | 'core'
@@ -22,7 +24,8 @@ export type CapabilityGroup =
     | 'compass'
     | 'layer'
     | 'export'
-    | 'view';
+    | 'view'
+    | 'georef';
 
 /** 单个工具的能力元数据 */
 export interface AgentCapability {
@@ -83,8 +86,13 @@ export const CAPABILITY_GROUPS: ReadonlyArray<{
     },
     {
         group: 'export',
-        names: ['export_layer_geojson'],
-        triggers: ['导出', '下载', '保存', 'geojson', 'csv', 'gpx', '文件给我'],
+        names: ['export_layer_geojson', 'export_layer_tif'],
+        triggers: ['导出', '下载', '保存', 'geojson', 'csv', 'gpx', 'tif', 'tiff', 'geotiff', '栅格', '文件给我'],
+    },
+    {
+        group: 'georef',
+        names: GEOREF_SKILL_TOOL_NAMES,
+        triggers: GEOREF_SKILL_TRIGGERS,
     },
     {
         group: 'view',

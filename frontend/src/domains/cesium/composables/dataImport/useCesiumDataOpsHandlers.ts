@@ -10,7 +10,7 @@
  * - getCesium：Cesium 运行时获取函数
  * - isComponentUnmounted：宿主组件卸载标记 getter（卸载后拒绝异步操作）
  */
-import { setTilesetMaterialMode } from './dataSourceDisplay';
+import { setTilesetBrightness, setTilesetMaterialMode } from './dataSourceDisplay';
 
 export function createCesiumDataOpsHandlers({
     dataImport,
@@ -100,17 +100,40 @@ export function createCesiumDataOpsHandlers({
     }
 
     /**
-     * 切换 3D Tiles 材质模式（P1-2：经合成器保留当前透明度，材质与透明度互不覆盖）
+     * 切换 3D Tiles 或拉伸合批建筑图层的材质模式（保留当前透明度，互不覆盖）
      */
     function handleDataSetMaterial({ id, mode }: { id: string; mode: string }) {
         if (isComponentUnmounted()) return;
         const CesiumRuntime = getCesium();
         if (!CesiumRuntime) return;
         const record = dataImport.loadedDataSources.value.find((ds: any) => ds.id === id);
-        if (!record || record.type !== '3dtiles') return;
+        if (!record) return;
+        if (typeof record.buildingBatch?.setMaterialMode === 'function') {
+            record.buildingBatch.setMaterialMode(mode);
+            record.materialMode = mode;
+            dataImport.getViewer?.()?.scene?.requestRender?.();
+            return;
+        }
+        if (record.type !== '3dtiles') return;
         setTilesetMaterialMode(CesiumRuntime, record, mode);
         record.materialMode = mode;
         // tileset.style 直改不经 Cesium 自动触发通道，按需渲染模式下补一帧（连续模式无害）
+        dataImport.getViewer?.()?.scene?.requestRender?.();
+    }
+
+    /**
+     * 调整 3D Tiles 环境光亮度系数（主要影响保留原始 PBR 材质的模型）
+     */
+    function handleDataSetBrightness({ id, brightness }: { id: string; brightness: number }) {
+        if (isComponentUnmounted()) return;
+        const CesiumRuntime = getCesium();
+        if (!CesiumRuntime) return;
+        const record = dataImport.loadedDataSources.value.find((ds: any) => ds.id === id);
+        if (!record || record.type !== '3dtiles') return;
+        const rawBrightness = Number(brightness);
+        const next = Math.min(4, Math.max(0.2, Number.isFinite(rawBrightness) ? rawBrightness : 1));
+        setTilesetBrightness(CesiumRuntime, record, next);
+        record.brightness = next;
         dataImport.getViewer?.()?.scene?.requestRender?.();
     }
 
@@ -209,6 +232,7 @@ export function createCesiumDataOpsHandlers({
         handleDataSetHeight,
         handleImportTilesetSample,
         handleDataSetMaterial,
+        handleDataSetBrightness,
         handleImportTilesetZip,
         handleImportTilesetFolder,
         handleGltfCoordConfirm,

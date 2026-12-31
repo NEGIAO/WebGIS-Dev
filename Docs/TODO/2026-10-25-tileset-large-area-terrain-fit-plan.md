@@ -9,6 +9,7 @@
   2. `tilesetMaterial.buildCustomShader` 作为 `tileset.customShader` 唯一所有者，统一合成白膜/渐变/分层材质与 `terrainConformDisplace()` 位移函数；
   3. 采用中位数 `baselineOffset` 刚性平移 `modelMatrix`（同步平移 `fixedToEnu` 原点）+ 残差双线性顶点位移，按 `50 m` 目标间距 / `16,641` 预算生成紧包络各向异性网格，并在局部 Refit 时叠加 `20 m` / `9,409` 嵌套高密子网格；
   4. 倾斜摄影/连续曲面（底部极差与地形同量级）及真实跨度 `> 40 km` 数据仍受守卫拒绝，保留原始高程与告警。
+  5. **第二轮实机修复（2026-12-30）**：针对移动视角前景瓦片误裁剪与约 `+6 m` 固定浮高，新增 `STABLE_TILESET_DISPLAY_OPTIONS` / `applyStableTilesetDisplay`（关闭 5 项动态 LOD/裁剪标志，镇远样例 SSE 收紧至 `4`）、`attachConformBoundsGuard`（包围盒沿垂轴外扩残差 + 30 m 并在清除时恢复，先写 `modelMatrix` 再挂守卫）、`bvToBaseSample` `box` 改取盒心底面高程与逐顶点贴合 `conformBaseH` 改用 `p50`（镇远 `bottomH` 由 `-6.01 m` 收敛至 `-1.94 m`，详见 [`2026-12-30-tileset-terrain-conform-precision.md`](../LLM_record/26-12/2026-12-30/2026-12-30-tileset-terrain-conform-precision.md)）。
 - 下文保留 2026-10-25 起草分析供历史追溯；当前契约与待实机项以架构文档为准。
 
 - **日期**：2026-10-25

@@ -27,6 +27,11 @@ import {
 	apiAdminGetDefaultAIConfig,
 	apiAdminUpdateDefaultAIConfig,
 } from '@/api/backend/agent';
+import {
+	apiAdminGetGeorefAiConfig,
+	apiAdminUpdateGeorefAiConfig,
+	type GeorefAiProtocol,
+} from '@/api/georef';
 import { clearRuntimeMapTokensCache } from '@common/services/runtimeMapTokens';
 
 // 一、Emits（本组件无对外事件）
@@ -98,6 +103,35 @@ export class Instance {
 	public defaultAIConfig = ref({ api_key: '', base_url: '', model: '', is_configured: false });
 	public defaultAIDraft = ref({ api_key: '', base_url: '', model: '' });
 
+	// ── 平台生图 API 配置（AI 影像地理重建） ──
+	public georefAiLoading = ref(false);
+	public editingGeorefAi = ref(false);
+	public georefAiConfig = ref({
+		api_url: '',
+		api_key: '',
+		model: '',
+		protocol: 'auto' as GeorefAiProtocol,
+		extra_body: '{}',
+		quota_cost: 10,
+		is_configured: false,
+	});
+	public georefAiDraft = ref({
+		api_url: '',
+		api_key: '',
+		model: '',
+		protocol: 'auto' as GeorefAiProtocol,
+		extra_body: '{}',
+		quota_cost: 10,
+	});
+	public georefAiProtocolOptions = computed(() => [
+		{ value: 'auto', label: this.t('georef.aiProtocolAuto') },
+		{ value: 'openai_edits', label: this.t('georef.aiProtocolOpenaiEdits') },
+		{ value: 'openai_chat', label: this.t('georef.aiProtocolOpenaiChat') },
+		{ value: 'openai_generations', label: this.t('georef.aiProtocolOpenaiGenerations') },
+		{ value: 'gemini', label: this.t('georef.aiProtocolGemini') },
+		{ value: 'generic_multipart', label: this.t('georef.aiProtocolGenericMultipart') },
+	]);
+
 	// ── 复用 Agent 配置 composable ──
 	private agentApi = useAgentConfig();
 	public agentConfig = this.agentApi.agentConfig;
@@ -149,6 +183,7 @@ export class Instance {
 			await this.loadKeysStatus();
 			await this.loadAgentConfigWrapped();
 			await this.loadDefaultAIConfig();
+			await this.loadGeorefAiConfig();
 		});
 	}
 
@@ -461,6 +496,103 @@ export class Instance {
 			this.message.success(this.t('apiKeys.defaultAISaved'));
 		} catch (error: any) {
 			this.message.error(this.t('apiKeys.defaultAISaveFailed', { error: error.message }));
+		}
+	};
+
+	//#endregion
+
+	//#region 平台生图 API 配置
+
+	public loadGeorefAiConfig = async () => {
+		this.georefAiLoading.value = true;
+		try {
+			const result = await apiAdminGetGeorefAiConfig();
+			const data = result?.data;
+			const extraStr = data?.extra_body && Object.keys(data.extra_body).length
+				? JSON.stringify(data.extra_body, null, 2)
+				: '';
+			const quotaCost = Number.isFinite(Number(data?.quota_cost)) && Number(data?.quota_cost) >= 1
+				? Math.floor(Number(data?.quota_cost))
+				: 10;
+			this.georefAiConfig.value = {
+				api_url: String(data?.api_url || ''),
+				api_key: String(data?.api_key || ''),
+				model: String(data?.model || ''),
+				protocol: (data?.protocol || 'auto') as GeorefAiProtocol,
+				extra_body: extraStr,
+				quota_cost: quotaCost,
+				is_configured: Boolean(data?.is_configured),
+			};
+			this.georefAiDraft.value = {
+				api_url: this.georefAiConfig.value.api_url,
+				api_key: this.georefAiConfig.value.api_key,
+				model: this.georefAiConfig.value.model,
+				protocol: this.georefAiConfig.value.protocol,
+				extra_body: extraStr,
+				quota_cost: quotaCost,
+			};
+		} catch (error: any) {
+			this.message.error(this.t('apiKeys.georefAiLoadFailed', { error: error.message }));
+		} finally {
+			this.georefAiLoading.value = false;
+		}
+	};
+
+	public startEditGeorefAi = () => {
+		this.editingGeorefAi.value = true;
+		this.georefAiDraft.value = { ...this.georefAiConfig.value };
+	};
+
+	public cancelEditGeorefAi = () => {
+		this.editingGeorefAi.value = false;
+		this.georefAiDraft.value = { ...this.georefAiConfig.value };
+	};
+
+	public saveGeorefAiConfig = async () => {
+		const apiUrl = String(this.georefAiDraft.value.api_url || '').trim();
+		const apiKey = String(this.georefAiDraft.value.api_key || '').trim();
+		const model = String(this.georefAiDraft.value.model || '').trim();
+		const protocol = this.georefAiDraft.value.protocol || 'auto';
+		const quotaCost = Math.max(1, Math.min(1000, Math.floor(Number(this.georefAiDraft.value.quota_cost) || 10)));
+		const extraRaw = String(this.georefAiDraft.value.extra_body || '').trim();
+		if (extraRaw) {
+			try {
+				const parsed = JSON.parse(extraRaw);
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not-object');
+			} catch {
+				this.message.error(this.t('georef.aiInvalidExtraBody'));
+				return;
+			}
+		}
+		try {
+			const res = await apiAdminUpdateGeorefAiConfig({
+				api_url: apiUrl,
+				api_key: apiKey,
+				model,
+				protocol,
+				quota_cost: quotaCost,
+				extra_body: extraRaw,
+			});
+			const data = res?.data;
+			const savedExtra = data?.extra_body && Object.keys(data.extra_body).length
+				? JSON.stringify(data.extra_body, null, 2)
+				: '';
+			const savedCost = Number.isFinite(Number(data?.quota_cost)) && Number(data?.quota_cost) >= 1
+				? Math.floor(Number(data?.quota_cost))
+				: quotaCost;
+			this.georefAiConfig.value = {
+				api_url: String(data?.api_url || apiUrl),
+				api_key: apiKey,
+				model: String(data?.model || model),
+				protocol: (data?.protocol || protocol) as GeorefAiProtocol,
+				extra_body: savedExtra,
+				quota_cost: savedCost,
+				is_configured: Boolean(data?.is_configured),
+			};
+			this.editingGeorefAi.value = false;
+			this.message.success(this.t('apiKeys.georefAiSaved'));
+		} catch (error: any) {
+			this.message.error(this.t('apiKeys.georefAiSaveFailed', { error: error.message }));
 		}
 	};
 

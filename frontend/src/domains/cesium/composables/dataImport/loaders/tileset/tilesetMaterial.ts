@@ -24,11 +24,33 @@ import {
 /** 5 种材质模式的显示名称映射 */
 export const MATERIAL_MODES = {
     pureWhite: '纯白膜',
-    baimo: '白膜贴图',
+    baimo: '贴图',
     heightStyle: '高度分层',
     gradient: '高度渐变',
     none: '原始材质',
 };
+
+/** 坐标回注 3D Tiles（保留 PBR 原始材质）的默认环境光亮度系数 */
+export const DEFAULT_GEOREF_TILESET_BRIGHTNESS = 1.8;
+
+/**
+ * 调节 3D Tiles 模型的环境补光亮度（ImageBasedLighting）。
+ * 主要作用于保留原始 PBR 材质（materialMode === 'none'）的 GLB / glTF 模型，
+ * 避免低太阳高度角或背光面过暗，且不破坏原始贴图色相。
+ */
+export function applyTilesetBrightness(tileset: any, brightness: number, Cesium: any): void {
+    if (!tileset || !Cesium) return;
+    const raw = Number(brightness);
+    const factor = Number.isFinite(raw) ? Math.min(4, Math.max(0.2, raw)) : 1;
+    const ibl = tileset.imageBasedLighting;
+    if (ibl && Cesium.Cartesian2) {
+        ibl.imageBasedLightingFactor = new Cesium.Cartesian2(factor, factor);
+    } else if (Cesium.ImageBasedLighting && Cesium.Cartesian2) {
+        tileset.imageBasedLighting = new Cesium.ImageBasedLighting({
+            imageBasedLightingFactor: new Cesium.Cartesian2(factor, factor),
+        });
+    }
+}
 
 /**
  * 每个 tileset 上一次应用的材质状态。
@@ -101,7 +123,7 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
     // 仅回收本入口创建的 shader；调用方持有的来源材质不由本模块销毁。
     const previousShader = prev?.shader;
     // 清空之前的状态（style 与 customShader 均由本函数统一重建）
-    tileset.customShader = null;
+    tileset.customShader = undefined;
     tileset.style = undefined;
 
     // 逐顶点地形贴合是几何修正，必须叠加在任意材质模式之上（单一 customShader 所有者）
@@ -123,7 +145,7 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
     } else if (safeAlpha < 1) {
         // 原始材质 + 半透明：白色乘 alpha 的 style（不改变色相）
         tileset.style = new Cesium.Cesium3DTileStyle({
-            color: `color('#ffffff', ${safeAlpha.toFixed(3)})`,
+            color: `color('rgb(255, 255, 255)', ${safeAlpha.toFixed(3)})`,
         });
         if (conform) tileset.customShader = buildCustomShader('none', Cesium, safeAlpha, null, conform);
     } else if (conform) {
@@ -182,31 +204,44 @@ export function syncTilesetTerrainConformShader(tileset: any, Cesium: any): void
 }
 
 /** 建立包围球中心处的局部 ENU up 轴；高度沿椭球法向，避免 ECEF Z 把南北方向当作高度。 */
-export function getTilesetGradientFrame(Cesium: any, bsInfo: { center: { x: number; y: number; z: number }; radius: number } | null) {
+export function getTilesetGradientFrame(
+    Cesium: any,
+    bsInfo: { center: { x: number; y: number; z: number }; radius: number } | null,
+    conform: any = null,
+) {
     const origin = bsInfo?.center ? Cesium.Cartesian3.clone(bsInfo.center) : new Cesium.Cartesian3();
     const magnitude = Cesium.Cartesian3.magnitude(origin);
     const up = magnitude > 1
         ? Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(origin, new Cesium.Cartesian3())
         : Cesium.Cartesian3.clone(Cesium.Cartesian3.UNIT_Z);
-    const radius = bsInfo && Number.isFinite(bsInfo.radius) ? Math.max(bsInfo.radius * 0.6, 10) : 200;
-    return { origin, up, bottom: -radius, range: radius * 2 };
+    // 若开启逐顶点地形贴合，优先取真实地形残差范围（+建筑余量）；
+    // 否则按建筑垂直尺度收敛（而非 boundingSphere.radius*0.6，避免大范围城市全变同一泥色）。
+    const grid = conform?.grid;
+    if (grid && Number.isFinite(grid.minDelta) && Number.isFinite(grid.maxDelta)) {
+        const base = Number(grid.baselineOffset) || 0;
+        const bottom = grid.minDelta - base;
+        const top = grid.maxDelta - base + 40;
+        return { origin, up, bottom, range: Math.max(40, top - bottom) };
+    }
+    const radius = bsInfo && Number.isFinite(bsInfo.radius) ? bsInfo.radius : 200;
+    const halfSpan = Math.min(Math.max(radius * 0.25, 25), 180);
+    return { origin, up, bottom: -halfSpan * 0.3, range: halfSpan * 1.3 };
 }
 
-/** 高度分层样式（alpha 融入各分层颜色，避免与透明度互写 style） */
+/** 高度分层样式（修复 Cesium 1.146 不支持 has_property() 的报错，并适配中低层城市尺度） */
 export function buildHeightStyle(Cesium: any, alpha = 1) {
     const a = Math.min(1, Math.max(0, alpha)).toFixed(3);
     const tint = (rgb: string) => `color('rgb(${rgb})', ${a})`;
-    // has_property 兜底：无 height 属性的瓦片集（摄影测量、Ion 数据）统一走默认色
-    const fallback = tint('44, 49, 88');
+    const missing = tint('112, 128, 148');
     return new Cesium.Cesium3DTileStyle({
         color: {
             conditions: [
-                ["!has_property('height')", fallback],
-                ["${height} === null", fallback],
-                ["Number(${height}) >= 130", tint('195, 21, 21')],
-                ["Number(${height}) >= 60", tint('195, 83, 0')],
-                ["Number(${height}) >= 30", tint('73, 52, 140')],
-                ["true", fallback],
+                ['${height} === undefined || ${height} === null', missing],
+                ['Number(${height}) >= 80', tint('209, 73, 91')],
+                ['Number(${height}) >= 45', tint('237, 174, 73')],
+                ['Number(${height}) >= 24', tint('84, 152, 208')],
+                ['Number(${height}) >= 12', tint('122, 178, 198')],
+                ['true', tint('176, 201, 214')],
             ],
         },
     });
@@ -251,11 +286,25 @@ export function buildCustomShader(
         return new Cesium.CustomShader({
             lightingModel: Cesium.LightingModel.UNLIT,
             translucencyMode,
+            varyings: { v_shade: Cesium.VaryingType.FLOAT },
             uniforms: { ...alphaUniform, ...conformUniforms },
-            vertexShaderText: conformOnlyVertex,
+            vertexShaderText: `
+                ${conformVertexPrelude}
+                void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
+                    vec3 posWC = (czm_model * vec4(vsOutput.positionMC, 1.0)).xyz;
+                    vec3 upWC = normalize(posWC);
+                    vec3 refAxis = abs(upWC.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+                    vec3 eastWC = normalize(cross(refAxis, upWC));
+                    vec3 northWC = cross(upWC, eastWC);
+                    vec3 rawNormalWC = mat3(czm_model) * vsInput.attributes.normalMC;
+                    vec3 normalWC = dot(rawNormalWC, rawNormalWC) > 1e-6 ? normalize(rawNormalWC) : upWC;
+                    vec3 sunWC = normalize(eastWC * 0.42 - northWC * 0.28 + upWC * 0.86);
+                    v_shade = 0.72 + 0.28 * max(dot(normalWC, sunWC), 0.0);
+                    ${conform ? 'vsOutput.positionMC = terrainConformDisplace(vsOutput.positionMC);' : ''}
+                }`,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-                    material.diffuse = vec3(0.95, 0.95, 0.95);
+                    material.diffuse = vec3(0.94, 0.95, 0.96) * v_shade;
                     material.alpha = u_alpha;
                 }`,
         });
@@ -265,7 +314,11 @@ export function buildCustomShader(
         return new Cesium.CustomShader({
             lightingModel: Cesium.LightingModel.UNLIT,
             translucencyMode,
-            varyings: { v_normalMC: Cesium.VaryingType.VEC3 },
+            varyings: {
+                v_upDot: Cesium.VaryingType.FLOAT,
+                v_wallUv: Cesium.VaryingType.VEC2,
+                v_shade: Cesium.VaryingType.FLOAT,
+            },
             uniforms: {
                 u_texture: {
                     value: new Cesium.TextureUniform({
@@ -279,22 +332,34 @@ export function buildCustomShader(
             vertexShaderText: `
                 ${conformVertexPrelude}
                 void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
-                    v_normalMC = vsInput.attributes.normalMC;
+                    vec3 rawPosMC = vsOutput.positionMC;
+                    vec3 posWC = (czm_model * vec4(rawPosMC, 1.0)).xyz;
+                    vec3 upWC = normalize(posWC);
+                    vec3 rawNormalWC = mat3(czm_model) * vsInput.attributes.normalMC;
+                    vec3 normalWC = dot(rawNormalWC, rawNormalWC) > 1e-6 ? normalize(rawNormalWC) : upWC;
+                    v_upDot = dot(normalWC, upWC);
+                    // 用世界局部 ENU 基向量做立面 UV 投影，同时兼容 glTF Y-up 与 Z-up 3D Tiles；
+                    // 在地形贴合位移前计算 UV，避免贴图随顶点位移滑动。
+                    vec3 refAxis = abs(upWC.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+                    vec3 eastWC = normalize(cross(refAxis, upWC));
+                    vec3 northWC = cross(upWC, eastWC);
+                    vec3 relWC = mat3(czm_model) * rawPosMC;
+                    float projE = dot(relWC, eastWC);
+                    float projN = dot(relWC, northWC);
+                    float projU = dot(relWC, upWC);
+                    float useE = step(abs(dot(normalWC, northWC)), abs(dot(normalWC, eastWC)));
+                    // 纹理含 6 跨 × 6 层，按 24m × 18m 真实尺度平铺（4m 开间 × 3m 层高）。
+                    v_wallUv = vec2(mix(projE, projN, useE) / 24.0, projU / 18.0);
+                    vec3 sunWC = normalize(eastWC * 0.42 - northWC * 0.28 + upWC * 0.86);
+                    v_shade = 0.80 + 0.20 * max(dot(normalWC, sunWC), 0.0);
                     ${conform ? 'vsOutput.positionMC = terrainConformDisplace(vsOutput.positionMC);' : ''}
                 }`,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-                    vec3 positionMC = fsInput.attributes.positionMC;
-                    if (dot(vec3(0.0, 0.0, 1.0), v_normalMC) > 0.95) {
-                        material.diffuse = vec3(0.079, 0.107, 0.111);
+                    if (v_upDot > 0.85) {
+                        material.diffuse = vec3(0.84, 0.86, 0.88) * v_shade;
                     } else {
-                        float width = 100.0, height = 100.0;
-                        float dotXAxis = dot(vec3(0.0, 1.0, 0.0), v_normalMC);
-                        float textureX = (dotXAxis > 0.52 || dotXAxis < -0.52)
-                            ? mod(positionMC.x, width) / width
-                            : mod(positionMC.y, width) / width;
-                        float textureY = mod(positionMC.z, height) / height;
-                        material.diffuse = texture(u_texture, vec2(textureX, textureY)).rgb;
+                        material.diffuse = texture(u_texture, v_wallUv).rgb * v_shade;
                     }
                     material.alpha = u_alpha;
                 }`,
@@ -302,11 +367,12 @@ export function buildCustomShader(
     }
 
     if (mode === 'gradient') {
-        const frame = getTilesetGradientFrame(Cesium, bsInfo);
+        const frame = getTilesetGradientFrame(Cesium, bsInfo, conform);
 
         return new Cesium.CustomShader({
             lightingModel: Cesium.LightingModel.UNLIT,
             translucencyMode,
+            varyings: { v_shade: Cesium.VaryingType.FLOAT },
             uniforms: {
                 ...alphaUniform,
                 ...conformUniforms,
@@ -315,18 +381,34 @@ export function buildCustomShader(
                 u_bottomHeight: { type: Cesium.UniformType.FLOAT, value: frame.bottom },
                 u_heightRange: { type: Cesium.UniformType.FLOAT, value: frame.range },
             },
-            vertexShaderText: conformOnlyVertex,
+            vertexShaderText: `
+                ${conformVertexPrelude}
+                void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
+                    vec3 posWC = (czm_model * vec4(vsOutput.positionMC, 1.0)).xyz;
+                    vec3 upWC = normalize(posWC);
+                    vec3 refAxis = abs(upWC.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+                    vec3 eastWC = normalize(cross(refAxis, upWC));
+                    vec3 northWC = cross(upWC, eastWC);
+                    vec3 rawNormalWC = mat3(czm_model) * vsInput.attributes.normalMC;
+                    vec3 normalWC = dot(rawNormalWC, rawNormalWC) > 1e-6 ? normalize(rawNormalWC) : upWC;
+                    vec3 sunWC = normalize(eastWC * 0.42 - northWC * 0.28 + upWC * 0.86);
+                    v_shade = 0.78 + 0.22 * max(dot(normalWC, sunWC), 0.0);
+                    ${conform ? 'vsOutput.positionMC = terrainConformDisplace(vsOutput.positionMC);' : ''}
+                }`,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-                    // 在眼坐标中计算局部 ENU 高度，方向随相机旋转但不随模型局部轴变化。
                     vec3 originEC = (czm_view * vec4(u_originWC, 1.0)).xyz;
                     vec3 upEC = czm_viewRotation * u_upWC;
                     float localHeight = dot(fsInput.attributes.positionEC - originEC, upEC);
-                    float heightRatio = clamp(
-                        (localHeight - u_bottomHeight) / u_heightRange,
-                        0.0, 1.0);
-                    // 绿(低) → 红(高) 渐变
-                    material.diffuse = mix(vec3(0.0, 0.8, 0.0), vec3(0.8, 0.0, 0.0), heightRatio);
+                    float t = clamp((localHeight - u_bottomHeight) / max(u_heightRange, 1.0), 0.0, 1.0);
+                    vec3 c0 = vec3(0.24, 0.42, 0.68);
+                    vec3 c1 = vec3(0.32, 0.68, 0.74);
+                    vec3 c2 = vec3(0.93, 0.74, 0.34);
+                    vec3 c3 = vec3(0.84, 0.31, 0.34);
+                    vec3 grad = t < 0.33
+                        ? mix(c0, c1, t / 0.33)
+                        : (t < 0.66 ? mix(c1, c2, (t - 0.33) / 0.33) : mix(c2, c3, (t - 0.66) / 0.34));
+                    material.diffuse = grad * v_shade;
                     material.alpha = u_alpha;
                 }`,
         });

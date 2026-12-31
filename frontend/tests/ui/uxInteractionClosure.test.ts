@@ -32,7 +32,8 @@ const COARSE_POINTER_PANELS = [
     'domains/ol/components/MyDownloadTasks.vue',
     'domains/common/chat/components/ChatConfigPanel.vue',
     'domains/common/layer-tree/components/LayerPanel.vue',
-    'domains/cesium/components/CesiumDataImportDialog.vue',
+    // CesiumDataImportDialog 已迁移至 GlobalLoading 统一遮罩渲染，触控热区由 GlobalLoading.vue 承担
+    'domains/common/shell/GlobalLoading.vue',
 ];
 
 const CLEANED_I18N_PANELS = [

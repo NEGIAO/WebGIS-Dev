@@ -336,6 +336,7 @@ export function createNonGeorefTiffLayerFactory({
                 nodataValue: nodataState.text,
                 rasterBandCount: sourceBandCount,
                 rasterColorRamp: isSingleBand ? colorRampState.value : null,
+                canExportTif: Boolean(transferFile || file || transferData || transferUrl || blob),
             },
         });
         let activePngUrl = pngUrl;
@@ -391,6 +392,7 @@ export function createNonGeorefTiffLayerFactory({
                 sourceExtent: extent,
                 transferFile: transferFile || file || null,
                 transferData: transferData || null,
+                transferBlob: blob instanceof Blob ? blob : null,
                 transferUrl: transferUrl || null,
                 datumWarning: datumWarning || '',
                 /** 右键「设置 NoData」入口：重绘预览图并整体替换 ImageStatic 源 */

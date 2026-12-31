@@ -121,7 +121,7 @@ _BEIJING_TZ = BEIJING_TZ
 # 限制并发重型影像/矢量/3D 回注任务数，避免同时占用 GB 级内存
 _GEOREF_SEMAPHORE = asyncio.BoundedSemaphore(2)
 # 并发槽位排队上限：超时快速返回 503，防止上游/反代无限期挂起
-_GEOREF_QUEUE_TIMEOUT_SECONDS = 15.0
+_GEOREF_QUEUE_TIMEOUT_SECONDS = 30.0
 # 类别汇总响应头编码后最大字节数，避免触发 Nginx / HF Space 反代 502
 _MAX_CLASSES_HEADER_BYTES = 3072
 # 上传图片 32MB 上限：1024² PNG 通常 < 3MB，留出 AI 输出 2048² 的余量

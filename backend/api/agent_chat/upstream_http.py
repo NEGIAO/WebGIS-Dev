@@ -193,7 +193,7 @@ async def _call_upstream_chat(
                     endpoint,
                     json=payload,
                     headers=headers,
-                    timeout=max(5, min(180, int(timeout_seconds))),
+                    timeout=max(5, min(360, int(timeout_seconds))),
                 )
                 if response.status_code not in (404, 405):
                     if 200 <= response.status_code < 300:
@@ -490,7 +490,7 @@ async def _call_upstream_models(
                     response = await client.get(
                         endpoint,
                         headers=headers,
-                        timeout=max(5, min(180, int(timeout_seconds))),
+                        timeout=max(5, min(360, int(timeout_seconds))),
                     )
                 except httpx.TimeoutException as exc:
                     raise HTTPException(

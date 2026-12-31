@@ -29,8 +29,10 @@ vi.mock('../../src/domains/cesium/composables/dataImport/loaders/tileset/tileset
 }));
 
 vi.mock('../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial', () => ({
+    DEFAULT_GEOREF_TILESET_BRIGHTNESS: 1,
     MATERIAL_MODES: { none: '原始材质', baimo: '白膜贴图' },
     applyTilesetMaterial,
+    applyTilesetBrightness: vi.fn(),
     disposeTilesetMaterial: vi.fn(),
     reapplyTilesetMaterial: vi.fn(),
     syncTilesetTerrainConformShader: vi.fn(),
@@ -151,7 +153,7 @@ describe('Georef 3D Tiles local ZIP import', () => {
         expect(record.georeferenced).toBe(true);
     });
 
-    it('still applies baimo material to ordinary tilesets without georef extras', async () => {
+    it('still applies gradient material to ordinary tilesets without georef extras', async () => {
         const state = makeOptions();
         const fileMap: Record<string, Blob> = {
             'tileset.json': new Blob([JSON.stringify({
@@ -166,8 +168,8 @@ describe('Georef 3D Tiles local ZIP import', () => {
             fileMap,
             sourceName: 'ordinary.zip',
         });
-        expect(applyTilesetMaterial).toHaveBeenCalledWith(state.tileset, 'baimo', expect.anything());
-        expect(ordinary.materialMode).toBe('baimo');
+        expect(applyTilesetMaterial).toHaveBeenCalledWith(state.tileset, 'gradient', expect.anything());
+        expect(ordinary.materialMode).toBe('gradient');
         expect(ordinary.georeferenced).toBe(false);
     });
 });

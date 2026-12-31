@@ -28,6 +28,7 @@ import {
     toGeoJsonGeometry,
     triggerTextDownload,
 } from './exportFormatting';
+import { exportRasterLayerAsTif } from './rasterExportService';
 import { isVectorManagedLayer } from '../utils/vectorLayerGuard';
 export { isVectorManagedLayer };
 
@@ -88,6 +89,25 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
             return;
         }
 
+        const rawFormat = String(payload.format || 'csv').toLowerCase();
+        if (rawFormat === 'tif') {
+            const isRaster = /^(tiff?)$/i.test(String(layerData.type || ''));
+            if (!isRaster) {
+                message.warning('矢量图层不支持导出为 GeoTIFF，请选择 GeoJSON / KML / CSV');
+                return;
+            }
+            const meta = layerData.metadata || {};
+            void exportRasterLayerAsTif({
+                name: layerData.name || 'raster',
+                file: meta.transferFile || null,
+                data: meta.transferData || null,
+                blob: meta.transferBlob || null,
+                url: meta.transferUrl || null,
+                message,
+            });
+            return;
+        }
+
         if (!isVectorManagedLayer(layerData)) {
             message.warning('该图层不是矢量图层，无法导出坐标');
             return;
@@ -100,7 +120,6 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
             return;
         }
 
-        const rawFormat = String(payload.format || 'csv').toLowerCase();
         const format = ['csv', 'txt', 'geojson', 'kml', 'kmz'].includes(rawFormat) ? rawFormat : 'csv';
         const currentCrs = String(layerData.metadata?.crs || 'wgs84').toLowerCase();
         const safeName = sanitizeExportFileName(layerData.name || 'layer');

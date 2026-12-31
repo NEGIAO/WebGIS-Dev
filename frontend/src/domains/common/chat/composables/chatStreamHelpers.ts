@@ -37,7 +37,7 @@ export function forceDownloadModeForExport(calls: any[] | null, userMsg: string)
 export function summarizeToolArgs(args: unknown): string {
 	if (!args || typeof args !== 'object') return '';
 	const obj = args as Record<string, unknown>;
-	const keys = ['query', 'presetId', 'layerId', 'city', 'address', 'view', 'zoom', 'radiusMeters', 'mode', 'visible', 'opacity'];
+	const keys = ['query', 'presetId', 'layerId', 'rasterId', 'jobId', 'taskPreset', 'maxEdge', 'fromStage', 'city', 'address', 'view', 'zoom', 'radiusMeters', 'mode', 'visible', 'opacity'];
 	const parts: string[] = [];
 	for (const key of keys) {
 		const val = obj[key];

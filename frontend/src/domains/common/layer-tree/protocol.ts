@@ -1,4 +1,4 @@
-export const TOC_EXPORT_FORMATS = Object.freeze(['csv', 'txt', 'geojson', 'kml', 'kmz']);
+export const TOC_EXPORT_FORMATS = Object.freeze(['csv', 'txt', 'geojson', 'kml', 'kmz', 'tif']);
 
 /**
  * TOC 三维节点 id 前缀（协议常量，单一真相源）。
@@ -34,6 +34,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     BATCH_EXPORT_GEOJSON: 'batch-export-geojson',
     BATCH_EXPORT_KML: 'batch-export-kml',
     BATCH_EXPORT_KMZ: 'batch-export-kmz',
+    BATCH_EXPORT_TIF: 'batch-export-tif',
     VIEW: 'view',
     SOLO: 'solo',
     EDIT: 'edit',
@@ -52,6 +53,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     EXPORT_GEOJSON: 'export-geojson',
     EXPORT_KML: 'export-kml',
     EXPORT_KMZ: 'export-kmz',
+    EXPORT_TIF: 'export-tif',
     ZOOM: 'zoom',
     IMPORT_TO_3D: 'import-to-3d',
     /** 三维图层一键导入到二维引擎（GeoJSON 序列化 / GeoTIFF 原始文件） */
@@ -70,6 +72,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     // 三维数据专属（cesium:* 节点，由 cesiumTocActions 消费）
     SET_HEIGHT: 'set-height',
     MATERIAL: 'set-material',
+    BRIGHTNESS: 'set-brightness',
     EXTRUSION_FIELD: 'set-extrusion-field',
     REPOSITION: 'reposition',
     STRETCH_HEIGHT: 'stretch-height',

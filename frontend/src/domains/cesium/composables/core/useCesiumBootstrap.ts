@@ -504,7 +504,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         viewer.scene.backgroundColor = Cesium.Color.WHITE;
         viewer.scene.globe.showGroundAtmosphere = false;
         configureBeijingTimeSystem(viewer, Cesium);
-        configureSolarLighting(viewer);
+        configureSolarLighting(viewer, Cesium);
         initRequestRenderMode(viewer);
 
         installCreditHider();

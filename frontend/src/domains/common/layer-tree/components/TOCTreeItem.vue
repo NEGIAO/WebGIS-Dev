@@ -168,9 +168,20 @@
                         class="menu-divider"
                     ></div>
                     <div
+                        v-else-if="item.sectionLabel"
+                        class="menu-section-label"
+                    >{{ item.sectionLabel }}</div>
+                    <div
                         v-else-if="item.key === 'opacity'"
                         class="menu-opacity-item"
                     >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
                         <span class="menu-item-label">{{ item.label }}</span>
                         <input
                             type="range"
@@ -187,6 +198,13 @@
                         v-else-if="item.key === 'set-height'"
                         class="menu-opacity-item"
                     >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
                         <span class="menu-item-label">{{ item.label }}</span>
                         <input
                             type="range"
@@ -200,9 +218,39 @@
                         <span class="opacity-value">{{ Math.round(item.value ?? 0) }}m</span>
                     </div>
                     <div
-                        v-else-if="item.key === 'set-material'"
+                        v-else-if="item.key === 'set-brightness'"
                         class="menu-opacity-item"
                     >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
+                        <span class="menu-item-label">{{ item.label }}</span>
+                        <input
+                            type="range"
+                            class="opacity-slider"
+                            :min="item.slider?.min ?? 0.2"
+                            :max="item.slider?.max ?? 4"
+                            :step="item.slider?.step || 0.1"
+                            :value="item.value ?? 1"
+                            @input="handleBrightnessChange"
+                        />
+                        <span class="opacity-value">{{ Number(item.value ?? 1).toFixed(1) }}×</span>
+                    </div>
+                    <div
+                        v-else-if="item.key === 'set-material'"
+                        class="menu-opacity-item menu-select-item"
+                    >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
                         <span class="menu-item-label">{{ item.label }}</span>
                         <ThemedSelect
                             class="menu-material-select"
@@ -213,8 +261,15 @@
                     </div>
                     <div
                         v-else-if="item.key === 'set-extrusion-field'"
-                        class="menu-opacity-item"
+                        class="menu-opacity-item menu-select-item"
                     >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
                         <span class="menu-item-label">{{ item.label }}</span>
                         <ThemedSelect
                             class="menu-material-select"
@@ -686,7 +741,7 @@
 .toc-context-menu {
     position: fixed;
     z-index: var(--z-popover);
-    min-width: 190px;
+    min-width: 224px;
     /* 视口高度约束：图层 action 较多时菜单会高于屏幕，若不约束，
        「移回视口」也无处可移，底部命令永远落在视口外（移动端必现）。
        约束后由菜单自身滚动承载溢出内容，手指在菜单内上下拖动即可看全。
@@ -700,8 +755,8 @@
     border-radius: var(--toc-radius-lg);
     background: var(--toc-bg-menu);
     box-shadow: var(--toc-shadow-lg);
-    padding: var(--toc-spacing-sm);
-    backdrop-filter: blur(10px);
+    padding: 6px;
+    backdrop-filter: blur(12px);
 }
 
 .menu-item {
@@ -714,11 +769,21 @@
     color: var(--toc-text-primary);
     text-align: left;
     border-radius: var(--toc-radius-md);
-    padding: var(--toc-spacing-md) 10px;
+    padding: 6px 10px;
     font-size: var(--toc-font-sm);
+    line-height: 1.35;
     cursor: pointer;
 
-    transition: background var(--toc-transition-fast), color var(--toc-transition-fast);
+    transition: background var(--toc-transition-fast), color var(--toc-transition-fast), transform var(--toc-transition-fast);
+}
+
+.menu-section-label {
+    padding: 4px 10px 2px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--toc-text-light);
+    user-select: none;
 }
 
 .menu-icon {
@@ -833,19 +898,25 @@
 .menu-opacity-item {
     display: flex;
     align-items: center;
-    gap: var(--toc-spacing-md);
-    padding: var(--toc-spacing-sm) 11px;
+    gap: 8px;
+    padding: 5px 10px;
     font-size: var(--toc-font-sm);
     color: var(--toc-text-primary);
 }
 
+.menu-select-item {
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+
 .menu-item-label {
     flex-shrink: 0;
-    min-width: 42px;
+    min-width: 52px;
 }
 
 .opacity-slider {
     flex: 1;
+    min-width: 68px;
     height: 4px;
     accent-color: var(--toc-primary);
     cursor: pointer;
@@ -853,9 +924,10 @@
 
 .opacity-value {
     flex-shrink: 0;
-    width: 36px;
+    width: 38px;
     text-align: right;
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
     color: var(--toc-text-secondary);
 }
 
@@ -865,14 +937,20 @@
 }
 
 .menu-material-select :deep(.themed-select-trigger) {
-    height: 24px;
-    min-height: 24px;
+    height: 26px;
+    min-height: 26px;
     border: 1px solid var(--toc-border-light);
-    border-radius: 6px;
-    background: transparent;
+    border-radius: 7px;
+    background: rgba(var(--brand-primary-rgb), 0.06);
     color: inherit;
     font-size: 12px;
-    padding: 0 6px;
+    padding: 0 8px;
+    transition: border-color var(--toc-transition-fast), background var(--toc-transition-fast);
+}
+
+.menu-material-select :deep(.themed-select-trigger:hover) {
+    border-color: var(--toc-border-active);
+    background: rgba(var(--brand-primary-rgb), 0.11);
 }
 
 /* ===== 单波段栅格色带选择 ===== */

@@ -6,11 +6,30 @@ vi.mock('../../src/api/backend', () => ({
     default: { post, get: vi.fn() },
 }));
 
-import { apiGeorefRestore } from '../../src/api/georef';
-import { BACKEND_REQUEST_TIMEOUT_MS, UPLOAD_REQUEST_TIMEOUT_MS } from '../../src/config/publicRuntime';
+import { apiGeorefAiGenerate, apiGeorefRestore } from '../../src/api/georef';
+import {
+    AGENT_REQUEST_TIMEOUT_MS,
+    BACKEND_REQUEST_TIMEOUT_MS,
+    GEOREF_AI_REQUEST_TIMEOUT_MS,
+    UPLOAD_REQUEST_TIMEOUT_MS,
+} from '../../src/config/publicRuntime';
 
-describe('apiGeorefRestore timeout', () => {
-    it('uses the long upload timeout instead of the 20s global backend timeout', async () => {
+describe('apiGeorefRestore & doubled runtime timeouts', () => {
+    it('aligns doubled timeouts with frontend strictly exceeding backend API timeouts', async () => {
+        expect(BACKEND_REQUEST_TIMEOUT_MS).toBe(40_000);
+        expect(UPLOAD_REQUEST_TIMEOUT_MS).toBe(360_000);
+        expect(GEOREF_AI_REQUEST_TIMEOUT_MS).toBe(480_000);
+        expect(GEOREF_AI_REQUEST_TIMEOUT_MS).toBeGreaterThan(360_000);
+        expect(AGENT_REQUEST_TIMEOUT_MS).toBe(180_000);
+        expect(AGENT_REQUEST_TIMEOUT_MS).toBeGreaterThan(90_000);
+
+        post.mockResolvedValueOnce({ data: { status: 'success' }, headers: {} });
+        await apiGeorefAiGenerate(new FormData());
+        expect(post.mock.calls[0][2].timeout).toBe(GEOREF_AI_REQUEST_TIMEOUT_MS);
+        post.mockClear();
+    });
+
+    it('uses the long upload timeout instead of the 40s global backend timeout', async () => {
         post.mockResolvedValueOnce({ data: new Blob(), headers: {} });
         const form = new FormData();
         await apiGeorefRestore(form);

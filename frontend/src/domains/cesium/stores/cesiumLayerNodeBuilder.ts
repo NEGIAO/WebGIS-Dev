@@ -58,7 +58,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
      * - GeoTIFF 仅在保留原始文件时才能回注（syncFromImport 回填 canTransferTo2D）
      * - glTF / 3D Tiles / 影像 / 地形在二维引擎无可表达形式，保持关闭
      */
-    const importTo2D = vector || (isTif && record.canTransferTo2D === true);
+    const canExportTif = isTif && record.canTransferTo2D === true;
+    const importTo2D = vector || canExportTif;
     /**
      * 贴地能力统一取自 `groundPlacementCapabilities`（单一事实来源），
      * 不再在此手写 if (is3DTiles) / if (isGltf) —— 新增类型只改能力表 + 策略即可。
@@ -105,7 +106,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         // 滑杆值统一取 store 的 baseHeight：3D Tiles 为基座海拔、glTF 为相对地形偏移，
         // 二者都由 CesiumContainer 的导入投影写入，节点构建不再关心类型差异
         baseHeight: supportsOffset && Number.isFinite(record.baseHeight) ? record.baseHeight : 0,
-        materialMode: record.materialMode ?? undefined,
+        materialMode: record.materialMode ?? (vector && record.extrusionField ? 'gradient' : undefined),
+        brightness: Number.isFinite(Number(record.brightness)) ? Number(record.brightness) : 1.0,
         extrusionField: record.extrusionField ?? '',
         extrusionFields: Array.isArray(record.extrusionFields) ? record.extrusionFields : [],
         // 栅格背景透明（NoData）：菜单内嵌输入框要显示当前规格文本与波段数
@@ -126,13 +128,14 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             label: true,
             copyCoordinates: vector,
             toggleLayerCRS: false,
-            exportLayerData: vector,
+            exportLayerData: vector || canExportTif,
             canExportCSV: vector,
             canExportTXT: vector,
             canExportGeoJSON: vector,
             // KML/KMZ 导出由 common 带样式导出器提供（标准样式 + StyleDocument sidecar，KMZ 含图标）
             canExportKML: vector,
             canExportKMZ: vector,
+            canExportTIF: canExportTif,
             openAoiPanel: false,
             // 三维 → 二维：矢量类 / 保留原始文件的 GeoTIFF 可在 TOC 右键动态导入到二维引擎
             importTo2D,
@@ -150,7 +153,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             soloPayload: { layerId: nodeId },
             // 高程调节：由能力表声明（3D Tiles 基座海拔 / glTF 相对地形偏移，共用滑杆）
             setHeight: supportsOffset,
-            setMaterial: is3DTiles,
+            setMaterial: is3DTiles || (vector && !!record.extrusionField),
+            setBrightness: is3DTiles,
             setExtrusionField: vector && Array.isArray(record.extrusionFields) && record.extrusionFields.length > 0,
             // 地形贴合：由能力表声明（矢量 clamp / 3D Tiles 配准 / glTF 相对地形）
             fitTerrain: supportsFit,

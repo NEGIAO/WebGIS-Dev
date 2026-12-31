@@ -1,15 +1,21 @@
 /**
- * 疑似僵尸标签页真人验证模态（V3.7.39，2026-12-19 升级前后端协同与可关闭确认）
+ * 疑似僵尸标签页真人验证遮罩（V3.7.39，2026-12-30 收敛至 GlobalLoading 统一遮罩）
  *
- * 当「前后端同时判定空闲」或「前端主动判定空闲（高优先级）」时弹出倒计时模态。
- * 用户可点击主按钮完成 Turnstile（action=presence_verify），也可直接点击右上角
- * 关闭按钮或「我仍在操作」按钮确认恢复为真人（即使 Turnstile 正卡在验证中）。
- * 超时未响应时后端撤销会话令牌，前端既有 401 SESSION_EXPIRED 流程自动退出登录。
+ * 当「前后端同时判定空闲」或「前端主动判定空闲（高优先级）」时，
+ * 复用 GlobalLoading 统一 HUD 遮罩渲染倒计时、状态、操作按钮，
+ * 并将 TurnstileWidget 通过 portalTarget 挂载进同一遮罩卡片。
  */
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from 'vue';
-import UiDialog from '@common/ui/UiDialog.vue';
 import TurnstileWidget from './TurnstileWidget.vue';
 import { useLocale } from '@common/app/useLocale';
+import {
+    hideOverlay,
+    OVERLAY_PORTAL_ID,
+    overlayPortalReady,
+    showOverlay,
+    updateOverlay,
+    type OverlayButton,
+} from '@common/ui/loading';
 import { useRealtimeStats } from '../composables/useRealtimeStats';
 
 interface TurnstileWidgetExposed {
@@ -18,7 +24,7 @@ interface TurnstileWidgetExposed {
 
 export default defineComponent({
     name: 'PresenceVerificationModal',
-    components: { UiDialog, TurnstileWidget },
+    components: { TurnstileWidget },
     setup() {
         const { t } = useLocale();
         const {
@@ -38,14 +44,15 @@ export default defineComponent({
         let tickTimer: ReturnType<typeof setInterval> | null = null;
         let expireHideTimer: ReturnType<typeof setTimeout> | null = null;
         let pendingSuccessChallengeId: string | null = null;
+        const overlayId = ref('');
 
         const challenge = computed(() => presenceVerification.value);
-        const open = computed(() => !!challenge.value);
         const remainingSeconds = computed(() => {
             const current = challenge.value;
             if (!current) return 0;
             return Math.max(0, Math.ceil((current.expiresAt - now.value) / 1000));
         });
+        const portalReady = computed(() => !!overlayId.value && overlayPortalReady.value);
 
         const stopTimers = () => {
             if (tickTimer) {
@@ -65,6 +72,61 @@ export default defineComponent({
             submitting.value = false;
         };
 
+        const buildButtons = (): OverlayButton[] => {
+            if (expired.value || success.value) return [];
+            return [
+                {
+                    id: 'dismiss',
+                    label: t('auth.presenceVerifyDismiss'),
+                    variant: 'secondary',
+                    onClick: () => {
+                        handleDismiss();
+                        return false;
+                    },
+                },
+                {
+                    id: 'verify',
+                    label: submitting.value ? t('auth.presenceVerifyChecking') : t('auth.presenceVerifyButton'),
+                    variant: 'primary',
+                    icon: 'shield',
+                    loading: submitting.value,
+                    disabled: submitting.value,
+                    closeOnClick: false,
+                    onClick: () => {
+                        void handleVerify();
+                        return false;
+                    },
+                },
+            ];
+        };
+
+        const buildPatch = () => ({
+            title: t('auth.presenceVerifyTitle'),
+            message: t('auth.presenceVerifyDesc'),
+            countdown: expired.value
+                ? t('auth.presenceVerifyExpired')
+                : t('auth.presenceVerifyCountdown', { seconds: remainingSeconds.value }),
+            countdownExpired: expired.value,
+            error: error.value,
+            success: success.value ? t('auth.presenceVerifySuccess') : '',
+            tone: (expired.value ? 'danger' : success.value ? 'success' : 'brand') as 'danger' | 'success' | 'brand',
+            buttons: buildButtons(),
+            buttonLayout: 'stack' as const,
+            portalTarget: true,
+        });
+
+        const syncOverlay = () => {
+            if (!overlayId.value) return;
+            updateOverlay(overlayId.value, buildPatch());
+        };
+
+        const closeOverlay = () => {
+            if (!overlayId.value) return;
+            const id = overlayId.value;
+            overlayId.value = '';
+            hideOverlay(id, 'action');
+        };
+
         const markExpired = () => {
             if (expired.value) return;
             expired.value = true;
@@ -72,34 +134,27 @@ export default defineComponent({
                 clearInterval(tickTimer);
                 tickTimer = null;
             }
+            syncOverlay();
             expireHideTimer = setTimeout(() => {
                 expireHideTimer = null;
                 clearPresenceVerification();
             }, 1500);
         };
 
-        watch(
-            () => challenge.value?.challengeId || '',
-            (challengeId) => {
-                attemptSeq += 1;
-                stopTimers();
-                resetState();
-                if (!challengeId) return;
-                now.value = Date.now();
-                if (remainingSeconds.value <= 0) {
-                    markExpired();
-                    return;
-                }
-                tickTimer = setInterval(() => {
-                    // 已提交 Turnstile/后端校验中：冻结倒计时，避免 8s Siteverify
-                    // 耗时导致弹层在等待响应期间被误判超时关闭。
-                    if (submitting.value) return;
-                    now.value = Date.now();
-                    if (remainingSeconds.value <= 0) markExpired();
-                }, 500);
-            },
-            { immediate: true },
-        );
+        const handleDismiss = () => {
+            const current = challenge.value;
+            attemptSeq += 1;
+            stopTimers();
+            pendingSuccessChallengeId = null;
+            submitting.value = false;
+            error.value = '';
+            closeOverlay();
+            if (!current || expired.value || success.value) {
+                clearPresenceVerification(current?.challengeId);
+                return;
+            }
+            void dismissPresenceVerification(current.challengeId);
+        };
 
         const handleVerify = async () => {
             const current = challenge.value;
@@ -107,11 +162,13 @@ export default defineComponent({
             const widget = turnstileRef.value;
             if (!widget) {
                 error.value = t('auth.presenceVerifyMissing');
+                syncOverlay();
                 return;
             }
             const seq = ++attemptSeq;
             submitting.value = true;
             error.value = '';
+            syncOverlay();
             try {
                 const token = await widget.requestToken('presence_verify');
                 if (seq !== attemptSeq) return;
@@ -124,9 +181,11 @@ export default defineComponent({
                 if (seq !== attemptSeq) return;
                 if (!ok) {
                     error.value = t('auth.presenceVerifyFailed');
+                    syncOverlay();
                     return;
                 }
                 success.value = true;
+                syncOverlay();
                 pendingSuccessChallengeId = current.challengeId;
                 expireHideTimer = setTimeout(() => {
                     expireHideTimer = null;
@@ -140,31 +199,65 @@ export default defineComponent({
                 error.value = message || t('auth.presenceVerifyFailed');
                 now.value = Date.now();
                 if (remainingSeconds.value <= 0) markExpired();
+                else syncOverlay();
             } finally {
                 if (seq === attemptSeq) {
                     submitting.value = false;
+                    syncOverlay();
                 }
             }
         };
 
-        /** 关闭弹窗或点击「我仍在操作」：立即中断 Turnstile 等待并通知后端恢复在线。 */
-        const handleDismiss = () => {
-            const current = challenge.value;
-            attemptSeq += 1;
-            stopTimers();
-            pendingSuccessChallengeId = null;
-            submitting.value = false;
-            error.value = '';
-            if (!current || expired.value || success.value) {
-                clearPresenceVerification(current?.challengeId);
-                return;
-            }
-            void dismissPresenceVerification(current.challengeId);
-        };
+        watch(
+            () => challenge.value?.challengeId || '',
+            (challengeId) => {
+                attemptSeq += 1;
+                stopTimers();
+                resetState();
+                if (!challengeId) {
+                    closeOverlay();
+                    return;
+                }
+                now.value = Date.now();
+                const handle = showOverlay({
+                    id: 'presence-verification',
+                    icon: 'shield',
+                    size: 'sm',
+                    showClose: true,
+                    closeOnOverlay: false,
+                    closeOnEsc: true,
+                    ...buildPatch(),
+                    onClose: (reason) => {
+                        overlayId.value = '';
+                        // 其他弹层临时顶替时绝不误向后端取消人机验证挑战
+                        if (reason === 'replace') return;
+                        handleDismiss();
+                    },
+                });
+                overlayId.value = handle.id;
+
+                if (remainingSeconds.value <= 0) {
+                    markExpired();
+                    return;
+                }
+                tickTimer = setInterval(() => {
+                    // 已提交 Turnstile/后端校验中：冻结倒计时，避免 8s Siteverify 耗时误判超时
+                    if (submitting.value) return;
+                    now.value = Date.now();
+                    if (remainingSeconds.value <= 0) {
+                        markExpired();
+                    } else {
+                        syncOverlay();
+                    }
+                }, 500);
+            },
+            { immediate: true },
+        );
 
         onBeforeUnmount(() => {
             attemptSeq += 1;
             stopTimers();
+            closeOverlay();
             if (pendingSuccessChallengeId) {
                 const id = pendingSuccessChallengeId;
                 pendingSuccessChallengeId = null;
@@ -173,16 +266,9 @@ export default defineComponent({
         });
 
         return {
-            t,
             turnstileRef,
-            open,
-            expired,
-            remainingSeconds,
-            submitting,
-            error,
-            success,
-            handleVerify,
-            handleDismiss,
+            portalReady,
+            portalId: OVERLAY_PORTAL_ID,
         };
     },
 });

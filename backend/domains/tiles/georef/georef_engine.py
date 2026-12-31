@@ -362,7 +362,7 @@ async def _probe_zoom_valid(
             tile_url_template.replace("{z}", str(zoom)).replace("{x}", str(x)).replace("{y}", str(y)),
             semaphore,
             retries=2,
-            timeout=10.0,
+            timeout=20.0,
             stats=step_stats,
         )
         for x, y in coords
@@ -420,7 +420,7 @@ async def _resolve_valid_zoom(
     transport = build_ssrf_safe_transport(allow_private_hosts=_DOWNLOAD_ALLOW_PRIVATE_HOSTS)
     async with httpx.AsyncClient(
         headers={"User-Agent": BROWSER_USER_AGENT},
-        timeout=httpx.Timeout(10.0, connect=5.0),
+        timeout=httpx.Timeout(20.0, connect=10.0),
         follow_redirects=False,
         trust_env=_DOWNLOAD_ALLOW_PRIVATE_HOSTS,
         transport=transport,
@@ -605,6 +605,7 @@ async def export_png(
                 float(plan["resolution_m"]),
                 tif_path,
                 zoom=actual_zoom,
+                timeout=40.0,
                 resample_to_target=False,
                 progress_callback=progress_callback,
                 progress_step=5,

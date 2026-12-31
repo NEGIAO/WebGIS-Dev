@@ -455,6 +455,7 @@ frontend/src/
 │   │   │   └── useDrawMeasureStore.ts  # 3D 绘制/测量面板↔引擎共享状态（measureOptions/style/activeType/drawing/lastResult/records；只存可序列化数据，禁止 Cartesian3/Entity 入店）
 │   │   ├── utils/
 │   │   │   ├── browserIo.ts  # 浏览器侧文本剪贴与文件落盘（copyTextToClipboard 含非安全上下文 textarea 兜底 / downloadTextFile / sanitizeFileName；绘制面板与 TOC 坐标导出共用）
+│   │   │   ├── cesiumRasterExport.ts  # Cesium 三维 GeoTIFF 图层无损导出薄封装（委托 common/layer-tree/actions/rasterExportService）
 │   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializeOptions/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2；跨引擎可保留来源 Feature id 并剔除导出元信息，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
 │   │   │   ├── drawGeometry.ts  # 绘制/测量纯几何（面积/周长/矩形跨度/圆环/方位角/重心/地面距离；零 Cesium 依赖，便于 tsc 与单测）
 │   │   │   ├── echartsFxRuntime.ts  # Cesium 图表运行时
@@ -598,6 +599,9 @@ frontend/src/
 │   │   │   │   ├── agentToolRouter.ts  # 按用户意图筛选工具子集（从注册表派生触发词）
 │   │   │   │   ├── basemapQuickCommands.ts  # 底图切片预设快捷命令（含规则表一致性校验）
 │   │   │   │   └── tileIntentPresets.ts  # 瓦片语义预设表（自然语言→presetId/URL，禁模型拼参数）
+│   │   │   ├── skills/
+│   │   │   │   ├── georefSkill.ts  # AI 影像重建 Skill 渐进披露契约（触发词 / 3 流水线工具 + export_layer_tif / SOP 提示词 / 快捷技能项）
+│   │   │   │   └── georefSkillExecutor.ts  # AI 影像重建 Skill 前端执行器（预检 / 启动与轮询上屏 / 断点续跑 / rasterId 导出，100% 前端执行）
 │   │   │   └── stores/
 │   │   │       └── useChatStore.ts  # Chat 状态
 │   │   ├── command-bus/
@@ -783,11 +787,20 @@ frontend/src/
 │   │   │   ├── components/
 │   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 高德/天地图分层多选 + 入库/下载）
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
+│   │   │   │   ├── GeorefAiGenerateWorkbench.vue  # 步骤 3 AI 生图工作台（API 配置 / 参照图 / 提示词 / 坐标元数据 / 前后对比结果卡）
+│   │   │   │   ├── GeorefAiGenerateWorkbench.ts  # 步骤 3 AI 生图工作台实例层（物理分离范式）
+│   │   │   │   ├── GeorefOneClickWorkbench.vue  # 一键全流程工作台（步骤 2 分组任务选择 / 步骤 3 引擎必填选填分层 / 统一可选参数抽屉）
+│   │   │   │   ├── GeorefOneClickWorkbench.ts  # 一键全流程工作台实例层（物理分离范式）
+│   │   │   │   ├── GeorefPipelineProgress.vue  # 一键全流程顶部运行态与交付态 Hero 卡（4 阶段分段进度条 / 前后对比 / 上屏与按需下载）
+│   │   │   │   ├── GeorefPipelineProgress.ts  # 一键全流程进度与交付 Hero 卡实例层（物理分离范式）
 │   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：四步聚焦向导（固定渐变头/步骤条/上下文胶囊 + v-show 保活滚动体 + 吸底动作坞）
 │   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（四步向导状态机/键盘导航/复制反馈/图片预览/吸底 CTA 编排）
 │   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化工作台（panel-surface 三卡结构 + AccordionCard 高级设置 + 填充轨滑杆 + hideActionBar）
 │   │   │   │   └── GeorefVectorizeWorkbench.ts  # 影像矢量化工作台实例层（物理分离范式）
 │   │   │   ├── composables/
+│   │   │   │   ├── useGeorefAiGenerate.ts  # 步骤 3 通用 AI 生图 API 三通道编排、参照图自动继承、提示词联动与一次往返自动回注暂存
+│   │   │   │   ├── georefPipelineHelpers.ts  # 一键流水线表单构建（start/resume）、错误提取与持久化辅助纯函数
+│   │   │   │   ├── useGeorefPipeline.ts  # 一键全流程后台异步调度状态机（启动/轮询退避/40min 断点续跑/会话恢复/取消/自动上屏零强下/按需下载缓存）
 │   │   │   │   ├── useGeorefBasemapSync.ts  # 坐标回注面板底图预设与活动地图引擎双向同步
 │   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/校验（支持直接拖入 ZIP 自动提取 .georef.json）
 │   │   │   │   ├── useGeorefExport.ts  # 步骤 1 在线底图框选导出、画幅比例、结构化估算指标与输出摘要徽章编排
@@ -804,6 +817,7 @@ frontend/src/
 │   │   │   │   ├── extentFrameStyle.ts  # 范围框高对比测绘取景框共享色板与角标/标牌纯几何助手（零引擎依赖）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
+│   │   │   │   ├── georefPipelineSession.ts  # 流水线最近任务 sessionStorage 追踪（40min TTL / 零凭证）与跨组件响应式快照引用
 │   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（含 croplandParcel 耕地地块与 landCoverClassify 6 类固定 RGB 色表单一事实来源）
 │   │   │   │   ├── georefTransfer.ts  # 坐标往返字节/元数据/文件名及 ZIP 打包与解包纯函数
 │   │   │   │   └── georefVectorizeUtils.ts  # 影像矢量化纯函数（RGB 直提解析/预设、纯色地块配置、色卡合并拆分、GeoJSON 表达推导）
@@ -827,6 +841,7 @@ frontend/src/
 │   │   │   ├── engineTreePort.ts  # 图层树引擎端口（引擎域注册动作/数据集桥接）
 │   │   │   ├── actions/
 │   │   │   │   ├── contextActionManager.ts  # 右键菜单动作调度
+│   │   │   │   ├── rasterExportService.ts  # 栅格图层无损 GeoTIFF（.tif）导出服务（file → data → blob → url，零引擎依赖）
 │   │   │   │   └── unifiedActionRouter.ts  # 统一图层操作路由器（OL/Cesium 双引擎处理器注册 + 按引擎分发）
 │   │   │   ├── composables/
 │   │   │   │   ├── useGeocoding.ts  # 坐标工具/地理编码/高德 AOI 对话框逻辑（自 TOCPanel 抽离，已接线）
@@ -968,17 +983,14 @@ frontend/src/
 │   │   ├── services/
 │   │   │   └── runtimeMapTokens.ts  # 运行时地图 token 池（纯基础设施，仅依赖 @/api/backend，自 ol 域迁入）
 │   │   ├── ui/  # UI 原语层：弹层行为与跨组件控件（不引入第三方组件库）
-│   │   │   ├── index.ts  # 原语层出口（loading / confirm；跨组件弹层行为统一从这里取）
+│   │   │   ├── index.ts  # 原语层出口（loading / confirm / overlayDialog；跨组件弹层行为统一从这里取）
 │   │   │   ├── BrandIcon.ts  # 品牌图标（Google / GitHub / Vue / Docker）逻辑与静态 SVGs
 │   │   │   ├── BrandIcon.vue  # 品牌图标视图组件（替代 Font Awesome 品牌图标与 BootCDN 依赖）
 │   │   │   ├── loading.ts  # 全局 loading 控制（owner 隔离 + 实时进度 + 取消回调；文案由调用方传入）
-│   │   │   ├── confirm.ts  # 统一确认服务（Promise API + 模块级单例；替代 window.confirm 与各处自绘弹窗）
-│   │   │   ├── UiDialog.ts  # 对话框原语逻辑层（焦点陷阱 / 滚动锁 / Esc / 焦点归还；open 驱动三个 ui hook）
-│   │   │   ├── UiDialog.vue  # 对话框原语视图（Teleport + aria-modal + 三档尺寸 + header/footer 插槽）
+│   │   │   ├── overlayDialog.ts  # 全局统一数据驱动交互遮罩状态与控制器（由 GlobalLoading 渲染，替代旧 UiDialog / UiConfirmHost）
+│   │   │   ├── confirm.ts  # 统一确认服务（Promise API，底层委托 overlayDialog；替代 window.confirm 与各处自绘弹窗）
 │   │   │   ├── AccordionCard.ts  # 通用手风琴卡片原语逻辑层（折叠态/受控展开，TOC 样式页、上传区、地图下载共用，V3.7.42）
 │   │   │   ├── AccordionCard.vue  # 通用手风琴卡片原语视图
-│   │   │   ├── UiConfirmHost.ts  # 确认框宿主逻辑（渲染 confirmState，默认焦点落「取消」）
-│   │   │   ├── UiConfirmHost.vue  # 确认框宿主视图（App.vue 全局挂载一次）
 │   │   │   ├── selectOptions.ts  # 下拉选项过滤、禁用项跳过与多选切换纯函数
 │   │   │   ├── UiEmpty.ts  # 空状态原语逻辑层
 │   │   │   ├── UiEmpty.vue  # 空状态原语视图

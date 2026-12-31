@@ -8,7 +8,7 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, w
 import { Building2, CircleCheck, Download, Layers, Map as MapIcon, TriangleAlert, X } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import CesiumExtentPicker from '@common/components/CesiumExtentPicker.vue';
-import UiDialog from '@common/ui/UiDialog.vue';
+import { confirm } from '@common/ui/confirm';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { AMAP_DEFAULT_ZOOM, estimateAmapTiles, useAmapBuildingFetch } from '../useAmapBuildingFetch';
@@ -51,7 +51,7 @@ export type BuildingFetchPanelProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'BuildingFetchPanel',
-	components: { ExtentPicker, CesiumExtentPicker, UiDialog, Building2, CircleCheck, Download, Layers, MapIcon, TriangleAlert, X },
+	components: { ExtentPicker, CesiumExtentPicker, Building2, CircleCheck, Download, Layers, MapIcon, TriangleAlert, X },
 	props: propDefine,
 	emits: ['upload-data', 'close'],
 	setup(props, ctx) {
@@ -80,11 +80,9 @@ export class Instance {
 	public zoom = ref(TXB_DEFAULT_ZOOM);
 	public complianceAccepted = ref(false);
 	public complianceConfirmed = ref(false);
-	public complianceDialogOpen = ref(false);
 	public extentPickerRef = ref<{ hideOverlay?: () => void } | null>(null);
 	public isExtentPickerActive = computed<boolean>(() => this.props.active);
 
-	private complianceDialogResolve: ((confirmed: boolean) => void) | null = null;
 	private message: ReturnType<typeof useMessage>;
 
 	constructor(
@@ -246,7 +244,6 @@ export class Instance {
 			this.txb.cancel();
 			this.amb.cancel();
 			this.tdb.cancel();
-			this.resolveComplianceDialog(false);
 		});
 	}
 
@@ -283,23 +280,15 @@ export class Instance {
 
 	//#region 合规确认
 
-	private requestComplianceConfirmation() {
-		this.complianceDialogOpen.value = true;
-		return new Promise<boolean>((resolve) => {
-			this.complianceDialogResolve = resolve;
+	private requestComplianceConfirmation(): Promise<boolean> {
+		return confirm({
+			title: this.t('shell.buildings.complianceTitle'),
+			message: this.t('shell.buildings.compliancePopup'),
+			confirmText: this.t('shell.buildings.complianceContinue'),
+			cancelText: this.t('shell.buildings.complianceCancel'),
+			tone: 'warning',
 		});
 	}
-
-	public resolveComplianceDialog = (confirmed: boolean) => {
-		this.complianceDialogOpen.value = false;
-		const resolve = this.complianceDialogResolve;
-		this.complianceDialogResolve = null;
-		if (resolve) resolve(confirmed);
-	};
-
-	public onComplianceDialogOpenChange = (open: boolean) => {
-		if (!open) this.resolveComplianceDialog(false);
-	};
 
 	//#endregion
 

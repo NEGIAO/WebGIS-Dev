@@ -87,7 +87,11 @@ CRS 重声明与批句柄升格（V3.7.64）：`useCesiumLayerAdapter` 与 `cesi
 2. **紧包络各向异性 ENU 网格**：基于采样足迹重居中构造矩形 ENU 网格（**保留真实跨度不内部截断**，交由 `MAX_CONFORM_SPAN = 40 km` 守卫正确拒绝超限数据），按 `50 m` 目标间距与 `16,641` 总点数预算（单轴上限 `193`）自适应生成 `cols × rows`（如镇远古城 `19.1 km × 15.5 km` 自动约 `142 × 116` / `~139 m` 间距，较旧版 `33×33` 提升约 5.7×）。
 3. **分片采样、基线/残差拆分与边缘无偏填洞**：采样按 `1,500` 点/批分片调用 `sampleTerrainBatch`；仅以**有效样本**计算中位数 `baselineOffset` 交给 `tileset.modelMatrix` 刚性抬升（同步平移 `fixedToEnu` 原点相同 ECEF 向量，避免包围盒滞留地下），空洞使用**双缓冲**邻域均值补齐（含边缘 texel），仍无法补齐的无效格置为 `baselineOffset`（残差为 `0`，杜绝 `-baselineOffset` 边界坠落），编码为单通道 `R32F` 纹理并按 `clamp(uv, 0.0, 1.0) * max(res - 1.0, 0.0)` 精确对齐首尾 texel 中心。
 4. **可选视野高密子网格**：传入 `region`（如「按视野贴合」）且局域小于全局 85% 时，构建 `20 m` 目标间距 / `9,409` 总点数预算的嵌套 `detailGrid`，与全局网格共享 `baselineOffset`，在顶点着色器内以边缘 `smoothstep(0.0, 0.08, detailEdge)` 平滑融合。
-5. **着色器唯一所有权与异常回滚**：位移由 `tilesetMaterial.buildCustomShader` 统一合成，贴地模块只提供 uniform 与 `terrainConformDisplace()`；`tilesetTerrainFit.ts` 在 `syncTilesetTerrainConformShader` 抛错时回滚 `modelMatrix` 并清除残余贴合状态；`tilesetMaterial.ts` 在无材质状态的外部 Tileset 重贴合和 `disposeTilesetMaterial` 时同步销毁旧 conform shader 与 R32F 纹理，防止显存泄漏。
+5. **着色器唯一所有权与异常回滚**：位移由 `tilesetMaterial.buildCustomShader` 统一合成，贴地模块只提供 uniform 与 `terrainConformDisplace()`；`tilesetTerrainFit.ts` 先写入 `tileset.modelMatrix = baselineMatrix` 再挂载包围盒外扩保护与 shader（防止 `updateTransform` 覆盖），在 `applyTilesetTerrainConform` 失败或 `syncTilesetTerrainConformShader` 抛错时回滚 `modelMatrix` 并清除残余贴合状态；`tilesetMaterial.ts` 在无材质状态的外部 Tileset 重贴合和 `disposeTilesetMaterial` 时同步销毁旧 conform shader 与 R32F 纹理，防止显存泄漏。
+6. **稳定显示与包围盒外扩保护（2026-12-30 第二轮实机修复）**：
+   - **前景瓦片微移误裁剪**：Cesium 1.146 默认启用 `dynamicScreenSpaceError` / `foveatedScreenSpaceError` / `cullRequestsWhileMoving` / `cullWithChildrenBounds` / `skipLevelOfDetail`，叠加 `Model3DTileContent` 关闭模型级裁剪（`cull: false`）及未位移的矮包围盒（如镇远仅 `18.9 m` 高但着色器纵向推动 `±150~250 m`），平视/微移视角会误裁整片前景瓦片。现通过 `resourceBudget.ts` 的 `STABLE_TILESET_DISPLAY_OPTIONS` / `applyStableTilesetDisplay(tileset)` 统一关闭上述 5 项动态裁剪标志（`tilesetLoader.ts` 与 `tilesetSampleLoaders.ts` 同步接入，镇远样例 `maximumScreenSpaceError` 由 `10` 收紧至 `4`），并由 `tilesetTerrainConform.ts::attachConformBoundsGuard` 在初始遍历及 `tileLoad` / `tileVisible` 回调中将 `TileOrientedBoundingBox` / `boundingSphere` 沿垂轴外扩 `max(|minRes|, |maxRes|) + 30 m`（上限 `MAX_CONFORM_DELTA`），`clearTilesetTerrainConform` 时移除监听并完整恢复原包围盒。
+   - **宽外联盒曲率沉降导致的固定浮高**：`tilesetLeafSampling.ts::bvToBaseSample` 对 `box` 改取盒心底面高程（消除 2–6 km 外联盒 8 角 `minH` 受地球曲率拉低达 `-6.61 m` 的偏差）；`tilesetTerrainFit.ts` 的 `fitTilesetToTerrain` 与 `refitTilesetToTerrain` 在逐顶点贴合分支改用中位基底高 `conformBaseH = sortedPercentile(baseHs, 0.5)`（替代 `p05`），镇远样例 `bottomH` 由 `-6.01 m` 收敛至 `-1.94 m`，消除约 **4.1 m** 额外固定浮高。
+   - 详细记录与回归单测见 [`2026-12-30-tileset-terrain-conform-precision.md`](../LLM_record/26-12/2026-12-30/2026-12-30-tileset-terrain-conform-precision.md)（`tilesetTerrainConform.test.ts` 已覆盖动态裁剪关闭与包围盒外扩/恢复）。
 
 启用判据（三条同时满足，否则维持「保留原始高程 + 告警」）：地形高差跨度 `> 50 m`、数据自身底部采样极差 `≤ max(8, min(30, 地形跨度×0.1))`、真实覆盖跨度 `≤ 40 km`。第二条是区分「建筑白膜」与「倾斜摄影」的关键——连续地表的底部采样极差与地形同量级，逐顶点拉平会破坏真实几何。
 
@@ -113,7 +117,7 @@ CRS 重声明与批句柄升格（V3.7.64）：`useCesiumLayerAdapter` 与 `cesi
 
 ## 资源预算单一入口
 
-`resourceBudget.ts` 统一 Tileset 构造选项；`withCesiumTilesetResourceBudget` 保留合法调用方覆盖，丢弃 Cesium 1.146 不支持的旧 `maximumMemoryUsage`。标准 profile 保持安装版有效默认 `512 MiB cache + 512 MiB overflow`；Google Photorealistic 保留已有 `1536 MiB + 512 MiB`。既有 SSE 和地形细节数值在没有可靠 P0 对比数据前不调整。
+`resourceBudget.ts` 统一 Tileset 构造选项；`withCesiumTilesetResourceBudget` 保留合法调用方覆盖，丢弃 Cesium 1.146 不支持的旧 `maximumMemoryUsage`。标准 profile 保持安装版有效默认 `512 MiB cache + 512 MiB overflow`；Google Photorealistic 保留已有 `1536 MiB + 512 MiB`。另导出 `STABLE_TILESET_DISPLAY_OPTIONS` 与 `applyStableTilesetDisplay(tileset)`，统一关闭 `dynamicScreenSpaceError` / `foveatedScreenSpaceError` / `cullRequestsWhileMoving` / `cullWithChildrenBounds` / `skipLevelOfDetail`，防止本地/样例/逐顶点贴合 Tileset 在微移或贴近地面视角时被误裁剪消失；样例 `镇远古城` `maximumScreenSpaceError` 为 `4`。
 
 该阶段是参数统一与安装版本兼容性治理，尚无降低显存占用或提高流畅度的实测结论，设备质量分档和采样预算调优尚未实施。
 

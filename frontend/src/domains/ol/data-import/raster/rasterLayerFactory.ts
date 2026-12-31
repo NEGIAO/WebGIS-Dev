@@ -975,6 +975,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 nodataValue: nodataState.text,
                 rasterBandCount: effectiveSampleBandCount,
                 rasterColorRamp: effectiveSampleBandCount === 1 ? colorRampState.value : null,
+                canExportTif: Boolean(activeFile || data instanceof ArrayBuffer || activeUrl),
             },
         });
         const id = addManagedLayerRecord({

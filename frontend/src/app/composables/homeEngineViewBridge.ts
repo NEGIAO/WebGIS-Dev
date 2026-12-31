@@ -234,6 +234,8 @@ export function createHomeAgentCommandAdapters(deps: {
         soloLayer: (id: string) => mapContainerRef.value?.soloUserLayer?.(id),
         exportLayerGeoJson: (id: string) =>
             mapContainerRef.value?.exportUserLayerGeoJSON?.({ layerId: id }),
+        exportLayerTifSource: (id: string) =>
+            mapContainerRef.value?.exportUserLayerRasterSource?.({ layerId: id }),
         removeLayer: (id: string) => mapContainerRef.value?.removeUserLayer?.(id),
     });
 
@@ -271,6 +273,10 @@ export function createHomeAgentCommandAdapters(deps: {
         exportLayerGeoJson: (id: string) => {
             const store = getCesiumLayersStore();
             return store ? store.exportGeoJsonText(id) : { ok: false, reason: 'no-store' };
+        },
+        exportLayerTifSource: (id: string) => {
+            const store = getCesiumLayersStore();
+            return store ? store.exportTo2D(id) : null;
         },
         removeLayer: (id: string) => {
             const store = getCesiumLayersStore();

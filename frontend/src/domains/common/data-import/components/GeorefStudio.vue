@@ -12,6 +12,15 @@
                 </div>
                 <button
                     type="button"
+                    class="gs-ai-entry-btn"
+                    :title="t('georef.aiGuidedEntryHint')"
+                    @click="openAiGuidedGeoref"
+                >
+                    <Bot :size="13" aria-hidden="true" />
+                    <span>{{ t('georef.aiGuidedEntry') }}</span>
+                </button>
+                <button
+                    type="button"
                     class="panel-header-close"
                     :aria-label="t('dialog.close')"
                     :title="t('dialog.close')"
@@ -22,6 +31,59 @@
             </div>
 
             <div
+                class="panel-tabs gs-mode-switch"
+                role="tablist"
+                :aria-label="t('georef.studioModeLabel')"
+            >
+                <button
+                    type="button"
+                    role="tab"
+                    class="panel-tab gs-mode-tab"
+                    :class="{ active: studioMode === 'auto' }"
+                    :aria-selected="studioMode === 'auto'"
+                    @click="setStudioMode('auto')"
+                >
+                    <Sparkles :size="13" aria-hidden="true" />
+                    <span>{{ t('georef.modeAutoTab') }}</span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    class="panel-tab gs-mode-tab"
+                    :class="{ active: studioMode === 'manual' }"
+                    :aria-selected="studioMode === 'manual'"
+                    @click="setStudioMode('manual')"
+                >
+                    <SlidersHorizontal :size="13" aria-hidden="true" />
+                    <span>{{ t('georef.modeManualTab') }}</span>
+                </button>
+            </div>
+
+            <!-- Mode 1: 3-step guided readiness strip -->
+            <nav
+                v-show="studioMode === 'auto'"
+                class="gs-auto-guide"
+                :aria-label="t('georef.autoGuideLabel')"
+            >
+                <button
+                    v-for="step in autoSteps"
+                    :key="`auto-step-${step.id}`"
+                    type="button"
+                    class="gs-auto-step"
+                    :class="`is-${step.status}`"
+                    @click="jumpToAutoStep(step.id)"
+                >
+                    <span class="gs-auto-step-num" aria-hidden="true">
+                        <Loader2 v-if="step.status === 'running'" class="spin" :size="11" />
+                        <Check v-else-if="step.status === 'done'" :size="11" />
+                        <template v-else>{{ step.id }}</template>
+                    </span>
+                    <span class="gs-auto-step-label">{{ step.label }}</span>
+                </button>
+            </nav>
+
+            <div
+                v-show="studioMode === 'manual'"
                 class="gs-stepper"
                 role="tablist"
                 :aria-label="t('georef.stepNavLabel')"
@@ -48,7 +110,7 @@
                 </button>
             </div>
 
-            <div v-if="hasContextPills" class="gs-context-bar">
+            <div v-if="studioMode === 'manual' && hasContextPills" class="gs-context-bar">
                 <button
                     v-for="pill in contextPills"
                     :key="pill.id"
@@ -64,18 +126,62 @@
             </div>
         </header>
 
-        <!-- Single scroll container: all 4 steps stay mounted via v-show to preserve ExtentPicker overlay & file inputs -->
+        <!-- Single scroll container: shared source card stays mounted across auto/manual modes to preserve ExtentPicker overlay -->
         <div ref="bodyScrollRef" class="gs-body ui-scrollbar">
-            <!-- Step 1: Export basemap or local GeoTIFF -->
-            <section
-                v-show="activeStep === 1"
-                id="georef-step-1"
-                role="tabpanel"
-                aria-labelledby="georef-tab-1"
-                class="gs-pane"
+            <!-- Mode 1 Top Hero: live 4-stage pipeline progress & result delivery (always visible without scrolling) -->
+            <GeorefPipelineProgress
+                v-if="studioMode === 'auto'"
+                :pipeline="pipeline"
+                :params-expanded="autoParamsExpanded"
+                @toggle-setup="toggleAutoParams"
+                @fine-tune-step4="continueToVectorize"
+            />
+
+            <!-- Mode 1 Running: locked single-line parameter overview strip -->
+            <div
+                v-if="studioMode === 'auto' && pipeline.running.value && !autoParamsExpanded"
+                class="gs-auto-summary-bar"
             >
-                <section class="panel-surface gs-surface">
-                    <div class="gs-surface-head">
+                <span class="gs-auto-summary-text">{{ autoParamSummary }}</span>
+                <button type="button" class="gs-mini-btn" @click="toggleAutoParams">
+                    <ChevronDown :size="12" aria-hidden="true" />
+                    <span>{{ t('georef.pipelineViewParamsBtn') }}</span>
+                </button>
+            </div>
+
+            <!-- Shared Step 1 / Auto Mode Source & Extent Card (v-show preserves ExtentPicker map overlay) -->
+            <section
+                v-show="studioMode === 'manual' ? activeStep === 1 : showAutoSetup"
+                id="georef-auto-step-1"
+                class="gs-pane gs-shared-source"
+            >
+                <section
+                    class="panel-surface gs-surface"
+                    :class="{
+                        'gs-source-auto': studioMode === 'auto',
+                        'is-attention': studioMode === 'auto' && !pipeline.hasValidSource.value,
+                    }"
+                >
+                    <div v-if="studioMode === 'auto'" class="gs-surface-head">
+                        <div class="gs-auto-card-title-wrap">
+                            <span
+                                class="gs-auto-card-num"
+                                :class="pipeline.hasValidSource.value ? 'is-done' : 'is-active'"
+                                aria-hidden="true"
+                            >
+                                <Check v-if="pipeline.hasValidSource.value" :size="11" />
+                                <template v-else>1</template>
+                            </span>
+                            <span class="gs-auto-card-title">{{ t('georef.pipelineStep1Title') }}</span>
+                        </div>
+                        <span
+                            class="gs-state-pill"
+                            :class="pipeline.hasValidSource.value ? 'is-ready' : 'is-required'"
+                        >
+                            {{ pipeline.hasValidSource.value ? t('georef.badgeSelected') : t('georef.badgeRequired') }}
+                        </span>
+                    </div>
+                    <div v-else class="gs-surface-head">
                         <span class="panel-surface-title">
                             <i class="gs-dot"></i>
                             {{ t('georef.sectionSourceExtent') }}
@@ -84,6 +190,7 @@
 
                     <div
                         class="panel-tabs"
+                        :class="{ 'gs-tabs-compact': studioMode === 'auto' }"
                         role="tablist"
                         :aria-label="t('georef.step1SourceLabel')"
                     >
@@ -111,31 +218,19 @@
                         </button>
                     </div>
 
-                    <!-- Online basemap branch -->
+                    <!-- Online basemap branch: required extent picker first, auto-synced basemap selector second -->
                     <template v-if="tiffSource.sourceMode.value === 'basemap'">
-                        <label class="panel-field">
-                            <span>{{ t('georef.basemap') }}</span>
-                            <ThemedSelect
-                                :model-value="selectedPreset"
-                                :options="presetOptions"
-                                searchable
-                                :aria-label="t('georef.basemap')"
-                                @update:model-value="onPresetChange"
-                            />
-                        </label>
-
-                        <label v-if="isCustomPreset" class="panel-field">
-                            <span>{{ t('georef.customTemplate') }}</span>
-                            <input
-                                v-model="customTemplate"
-                                class="panel-input code-font"
-                                type="text"
-                                placeholder="https://.../{z}/{x}/{y}.png"
-                            />
-                        </label>
-
                         <div class="panel-field">
-                            <span>{{ t('georef.extent') }}</span>
+                            <span class="gs-field-head">
+                                <span>{{ t('georef.extent') }}</span>
+                                <span
+                                    v-if="studioMode === 'auto'"
+                                    class="gs-field-tag"
+                                    :class="hasExtent ? 'is-ready' : 'is-required'"
+                                >
+                                    {{ hasExtent ? t('georef.badgeSelected') : t('georef.badgeRequired') }}
+                                </span>
+                            </span>
                             <ExtentPicker
                                 ref="extentPickerRef"
                                 :active="isExtentPickerActive"
@@ -148,6 +243,19 @@
                         <div v-if="estimating" class="gs-metric-bar is-loading" role="status">
                             <Loader2 class="spin" :size="13" aria-hidden="true" />
                             <span>{{ t('georef.metricZoom', { z: '...' }) }}</span>
+                        </div>
+                        <div
+                            v-else-if="estimateMetrics && studioMode === 'auto'"
+                            class="gs-metric-inline code-font"
+                            :class="{ 'is-warn': isZoomUnsupported }"
+                        >
+                            <span>{{ t('georef.metricZoom', { z: estimateMetrics.zoom }) }}</span>
+                            <span>·</span>
+                            <span>{{ estimateMetrics.width }}×{{ estimateMetrics.height }}</span>
+                            <span>·</span>
+                            <span>{{ t('georef.metricRes', { res: estimateMetrics.res }) }}</span>
+                            <span>·</span>
+                            <span>{{ t('georef.metricTiles', { tiles: estimateMetrics.tiles }) }}</span>
                         </div>
                         <div v-else-if="estimateMetrics" class="gs-metric-bar">
                             <span
@@ -177,12 +285,48 @@
                                 {{ t('georef.switchToGoogleImagery') }}
                             </button>
                         </div>
+
+                        <label class="panel-field" :class="{ 'gs-basemap-secondary': studioMode === 'auto' }">
+                            <span class="gs-field-head">
+                                <span>{{ t('georef.basemap') }}</span>
+                                <span v-if="studioMode === 'auto'" class="gs-field-tag is-muted">
+                                    {{ t('georef.badgeAutoSynced') }}
+                                </span>
+                            </span>
+                            <ThemedSelect
+                                :model-value="selectedPreset"
+                                :options="presetOptions"
+                                searchable
+                                :compact="studioMode === 'auto'"
+                                :aria-label="t('georef.basemap')"
+                                @update:model-value="onPresetChange"
+                            />
+                        </label>
+
+                        <label v-if="isCustomPreset" class="panel-field">
+                            <span>{{ t('georef.customTemplate') }}</span>
+                            <input
+                                v-model="customTemplate"
+                                class="panel-input code-font"
+                                type="text"
+                                placeholder="https://.../{z}/{x}/{y}.png"
+                            />
+                        </label>
                     </template>
 
                     <!-- Local GeoTIFF branch -->
                     <template v-else>
                         <div class="panel-field">
-                            <span>{{ t('georef.localTifLabel') }}</span>
+                            <span class="gs-field-head">
+                                <span>{{ t('georef.localTifLabel') }}</span>
+                                <span
+                                    v-if="studioMode === 'auto'"
+                                    class="gs-field-tag"
+                                    :class="tiffSource.localTifFile.value ? 'is-ready' : 'is-required'"
+                                >
+                                    {{ tiffSource.localTifFile.value ? t('georef.badgeSelected') : t('georef.badgeRequired') }}
+                                </span>
+                            </span>
                             <div
                                 class="gs-dropzone"
                                 :class="{ active: tiffSource.localTifDragging.value, filled: Boolean(tiffSource.localTifFile.value) }"
@@ -232,7 +376,7 @@
                             <span>{{ tiffSource.localTifError.value }}</span>
                         </div>
 
-                        <div class="panel-field">
+                        <div v-if="studioMode === 'manual'" class="panel-field">
                             <span>{{ t('georef.exportFormatLabel') }}</span>
                             <div
                                 class="panel-tabs"
@@ -275,7 +419,7 @@
                             </div>
                         </div>
 
-                        <div v-if="tiffSource.localTifExportMode.value !== 'jsonOnly'" class="panel-field">
+                        <div v-if="studioMode === 'manual' && tiffSource.localTifExportMode.value !== 'jsonOnly'" class="panel-field">
                             <span>{{ t('georef.maxEdge') }}</span>
                             <div
                                 class="panel-tabs gs-tabs-dense"
@@ -306,6 +450,7 @@
                         </p>
 
                         <AccordionCard
+                            v-if="studioMode === 'manual'"
                             :title="t('georef.outputName')"
                             :default-open="false"
                             variant="soft"
@@ -324,6 +469,31 @@
                         </AccordionCard>
                     </template>
                 </section>
+            </section>
+
+            <!-- Mode 1: Steps 2-3 + Unified Optional Settings Drawer -->
+            <GeorefOneClickWorkbench
+                v-if="studioMode === 'auto'"
+                v-show="showAutoSetup"
+                :pipeline="pipeline"
+                :ai-generate="aiGenerate"
+                :vectorize="vectorize"
+                :export-state="exportState"
+                :tiff-source="tiffSource"
+                :active-prompt-preset-id="activePromptPresetId"
+                :disabled="exporting || restoring"
+                @select-preset="selectOneClickPreset"
+                @switch-manual="setStudioMode('manual')"
+            />
+
+            <!-- Mode 2: Manual / 3rd-party 4-step wizard -->
+            <section
+                v-show="studioMode === 'manual' && activeStep === 1"
+                id="georef-step-1"
+                role="tabpanel"
+                aria-labelledby="georef-tab-1"
+                class="gs-pane"
+            >
 
                 <!-- Online basemap frame & quality surface -->
                 <section
@@ -399,7 +569,7 @@
                             <span class="gs-badge-pill">{{ outputSummaryBadge }}</span>
                         </template>
 
-                        <div class="panel-field">
+                        <div v-if="studioMode === 'manual'" class="panel-field">
                             <span>{{ t('georef.exportFormatLabel') }}</span>
                             <div
                                 class="gs-format-grid"
@@ -499,7 +669,7 @@
 
             <!-- Step 2: Prompt direction & preview -->
             <section
-                v-show="activeStep === 2"
+                v-show="studioMode === 'manual' && activeStep === 2"
                 id="georef-step-2"
                 role="tabpanel"
                 aria-labelledby="georef-tab-2"
@@ -652,11 +822,21 @@
                     </div>
                     <p class="gs-inline-hint">{{ t('georef.platformRecommendHint') }}</p>
                 </AccordionCard>
+
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary gs-full-btn"
+                    @click="jumpToStep(3)"
+                >
+                    <Sparkles :size="14" aria-hidden="true" />
+                    <span>{{ t('georef.nextStepAiRestore') }}</span>
+                    <ArrowRight :size="14" aria-hidden="true" />
+                </button>
             </section>
 
-            <!-- Step 3: Coordinate restore (GeoTIFF staged / 3D Tiles) -->
+            <!-- Step 3: AI image generation / Manual upload / 3D Tiles coordinate restore -->
             <section
-                v-show="activeStep === 3"
+                v-show="studioMode === 'manual' && activeStep === 3"
                 id="georef-step-3"
                 role="tabpanel"
                 aria-labelledby="georef-tab-3"
@@ -689,6 +869,50 @@
                         </button>
                     </div>
 
+                    <!-- Raster mode: 3-channel switcher (Platform API / Custom API / Manual Upload) -->
+                    <div
+                        v-if="restoreMode === 'raster'"
+                        class="panel-tabs gs-tabs-dense"
+                        role="tablist"
+                        :aria-label="t('georef.aiChannelLabel')"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'platform' }"
+                            :aria-selected="aiGenerate.channel.value === 'platform'"
+                            @click="aiGenerate.setChannel('platform')"
+                        >
+                            <Sparkles :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelPlatform') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'custom' }"
+                            :aria-selected="aiGenerate.channel.value === 'custom'"
+                            @click="aiGenerate.setChannel('custom')"
+                        >
+                            <KeyRound :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelCustom') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'manual' }"
+                            :aria-selected="aiGenerate.channel.value === 'manual'"
+                            @click="aiGenerate.setChannel('manual')"
+                        >
+                            <Upload :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelManual') }}</span>
+                        </button>
+                    </div>
+
+                    <!-- Manual raster upload or 3D model inputs stay inside this surface -->
+                    <template v-if="restoreMode === 'model3d' || aiGenerate.channel.value === 'manual'">
                     <!-- Edited image or GLB dropzone with thumbnail preview -->
                     <div class="panel-field">
                         <span>{{ restoreMode === 'raster' ? t('georef.imageFile') : t('georef.modelFile') }}</span>
@@ -743,7 +967,7 @@
                         </div>
                     </div>
 
-                    <!-- Sidecar metadata: compact auto-filled bar OR full dropzone (hidden input always stays mounted) -->
+                    <!-- Sidecar metadata: compact auto-filled bar OR full dropzone -->
                     <div class="panel-field">
                         <span>{{ restoreMode === 'raster' ? t('georef.sidecarFile') : t('georef.sidecarFileRequired') }}</span>
 
@@ -801,15 +1025,6 @@
                                 <X :size="13" />
                             </button>
                         </div>
-
-                        <input
-                            ref="sidecarInput"
-                            class="hidden-input"
-                            type="file"
-                            accept=".json,application/json,.zip,application/zip"
-                            @change="onSidecarInput"
-                            @click.stop
-                        />
                     </div>
 
                     <!-- 3D anchoring options -->
@@ -834,6 +1049,26 @@
                         </div>
                     </div>
 
+                    <AccordionCard
+                        v-if="restoreMode === 'raster'"
+                        :title="t('georef.sectionPlatforms')"
+                        :default-open="false"
+                        variant="soft"
+                    >
+                        <p class="gs-inline-hint">{{ t('georef.platformHint') }}</p>
+                        <div class="gs-platform-list">
+                            <span class="gs-platform-chip is-recommended">
+                                <span class="gs-platform-badge">{{ t('georef.platformRecommended') }}</span>
+                                GPT-image (ChatGPT)
+                            </span>
+                            <span class="gs-platform-chip">Gemini Nano Banana</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformQwen') }}</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformDoubao') }}</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformHunyuan') }}</span>
+                        </div>
+                    </AccordionCard>
+                    </template>
+
                     <div v-if="fileError" class="panel-error">
                         <TriangleAlert :size="13" aria-hidden="true" />
                         <span>{{ fileError }}</span>
@@ -852,6 +1087,36 @@
                         <span>{{ t('georef.restoreAlphaPreserved') }}</span>
                     </p>
                 </section>
+
+                <!-- Always-mounted hidden sidecar input shared by AI workbench & manual upload -->
+                <input
+                    ref="sidecarInput"
+                    class="hidden-input"
+                    type="file"
+                    accept=".json,application/json,.zip,application/zip"
+                    @change="onSidecarInput"
+                    @click.stop
+                />
+
+                <!-- Platform / Custom AI Image Generation Workbench -->
+                <GeorefAiGenerateWorkbench
+                    v-if="restoreMode === 'raster' && aiGenerate.channel.value !== 'manual'"
+                    :controller="aiGenerate"
+                    :sidecar-file="sidecarFile"
+                    :sidecar-auto-filled="sidecarAutoFilled"
+                    :sidecar-auto-ready-title="sidecarAutoReadyTitle"
+                    :sidecar-dragging="sidecarDragging"
+                    :preset-label="t(activePromptPreset.labelKey)"
+                    :disabled="exporting || restoring"
+                    @go-step1="jumpToStep(1)"
+                    @go-step2="jumpToStep(2)"
+                    @switch-channel="aiGenerate.setChannel"
+                    @open-sidecar-picker="openSidecarPicker"
+                    @remove-sidecar="removeSidecar"
+                    @sidecar-drag-over="onDragOver($event, 'sidecar')"
+                    @sidecar-drag-leave="onDragLeave($event, 'sidecar')"
+                    @sidecar-drop="onSidecarDrop"
+                />
 
                 <!-- Staged GeoTIFF ready card -->
                 <section
@@ -903,7 +1168,7 @@
 
             <!-- Step 4: Raster-to-vector workbench (uses shared footer CTA) -->
             <section
-                v-show="activeStep === 4"
+                v-show="studioMode === 'manual' && activeStep === 4"
                 id="georef-step-4"
                 role="tabpanel"
                 aria-labelledby="georef-tab-4"
@@ -922,7 +1187,44 @@
         </div>
 
         <!-- Sticky bottom action dock -->
-        <footer class="gs-foot">
+        <footer v-if="studioMode === 'auto'" class="gs-foot">
+            <div class="gs-foot-status" :class="{ busy: pipeline.running.value }">
+                <Loader2 v-if="pipeline.running.value" class="spin" :size="12" aria-hidden="true" />
+                <span class="gs-foot-status-text">{{ pipeline.statusText.value }}</span>
+            </div>
+            <div class="gs-foot-actions">
+                <button
+                    v-if="pipeline.running.value"
+                    type="button"
+                    class="panel-btn gs-nav-btn"
+                    :disabled="pipeline.cancelling.value"
+                    @click="pipeline.cancelPipeline()"
+                >
+                    <XCircle :size="14" aria-hidden="true" />
+                    <span>{{ t('georef.pipelineCancelBtn') }}</span>
+                </button>
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary gs-primary-cta"
+                    :disabled="pipeline.running.value || !pipeline.canStart.value"
+                    @click="pipeline.startPipeline()"
+                >
+                    <Loader2 v-if="pipeline.running.value" class="spin" :size="14" aria-hidden="true" />
+                    <RefreshCw v-else-if="pipeline.snapshot.value?.state === 'completed'" :size="14" aria-hidden="true" />
+                    <Sparkles v-else :size="14" aria-hidden="true" />
+                    <span class="gs-cta-text">
+                        {{
+                            pipeline.running.value
+                                ? t('georef.pipelineRunningBtn')
+                                : pipeline.snapshot.value?.state === 'completed'
+                                    ? t('georef.pipelineRerunBtn')
+                                    : t('georef.pipelineStartBtn')
+                        }}
+                    </span>
+                </button>
+            </div>
+        </footer>
+        <footer v-else class="gs-foot">
             <div class="gs-foot-status" :class="{ busy: isFooterBusy }">
                 <Loader2 v-if="isFooterBusy" class="spin" :size="12" aria-hidden="true" />
                 <span class="gs-foot-status-text">{{ footerStatusText }}</span>
@@ -947,6 +1249,7 @@
                     <Loader2 v-if="isFooterBusy" class="spin" :size="14" aria-hidden="true" />
                     <Check v-else-if="activeStep === 2 && promptJustCopied" :size="14" aria-hidden="true" />
                     <Clipboard v-else-if="activeStep === 2" :size="14" aria-hidden="true" />
+                    <Sparkles v-else-if="activeStep === 3 && isAiChannelActive" :size="14" aria-hidden="true" />
                     <Upload v-else-if="activeStep === 3" :size="14" aria-hidden="true" />
                     <Shapes v-else-if="activeStep === 4" :size="14" aria-hidden="true" />
                     <Archive v-else-if="(tiffSource.sourceMode.value === 'basemap' && exportFormat === 'zip') || (tiffSource.sourceMode.value === 'localTif' && tiffSource.localTifExportMode.value === 'zip')" :size="14" aria-hidden="true" />
@@ -998,6 +1301,336 @@
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+}
+
+.gs-mode-switch {
+    padding: 3px;
+    border-radius: 10px;
+}
+
+.gs-mode-tab {
+    min-height: 30px;
+    font-weight: 600;
+}
+
+.gs-ai-entry-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 0 9px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.28);
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.gs-ai-entry-btn:hover {
+    background: rgba(var(--brand-primary-rgb), 0.18);
+    border-color: rgba(var(--brand-primary-rgb), 0.45);
+}
+
+.gs-ai-entry-btn:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 1px;
+}
+
+.gs-shared-source {
+    margin-bottom: 10px;
+}
+
+/* ── Auto mode: 3-step guided readiness strip ── */
+.gs-auto-guide {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.045);
+}
+
+.gs-auto-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 28px;
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gs-auto-step:hover {
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-primary-dark);
+}
+
+.gs-auto-step:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 1px;
+}
+
+.gs-auto-step.is-active,
+.gs-auto-step.is-running {
+    background: var(--bg-primary);
+    color: var(--brand-primary-dark);
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(var(--brand-primary-dark-rgb), 0.16);
+}
+
+.gs-auto-step.is-warn {
+    background: var(--warning-bg);
+    color: var(--warning-dark);
+    font-weight: 700;
+}
+
+.gs-auto-step.is-done {
+    color: var(--brand-primary-dark);
+}
+
+.gs-auto-step-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.gs-auto-step.is-active .gs-auto-step-num,
+.gs-auto-step.is-running .gs-auto-step-num {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+}
+
+.gs-auto-step.is-done .gs-auto-step-num {
+    background: rgba(var(--brand-primary-rgb), 0.16);
+    color: var(--brand-primary-dark);
+}
+
+.gs-auto-step.is-warn .gs-auto-step-num {
+    background: var(--warning-border);
+    color: var(--warning-dark);
+}
+
+.gs-auto-step-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Auto mode: locked param summary & Step 1 hierarchy ── */
+.gs-auto-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.045);
+}
+
+.gs-auto-summary-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gs-source-auto.is-attention {
+    box-shadow:
+        0 0 0 1.5px rgba(var(--brand-primary-rgb), 0.35),
+        var(--shadow-float);
+}
+
+.gs-auto-card-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.gs-auto-card-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.gs-auto-card-num.is-active {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+}
+
+.gs-auto-card-num.is-done {
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--brand-primary-dark);
+}
+
+.gs-auto-card-title {
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+.gs-state-pill {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.gs-state-pill.is-required {
+    background: var(--warning-bg);
+    color: var(--warning-dark);
+    box-shadow: inset 0 0 0 1px var(--warning-border);
+}
+
+.gs-state-pill.is-ready {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+}
+
+.gs-tabs-compact {
+    padding: 2px;
+}
+
+.gs-tabs-compact .panel-tab {
+    padding: 4px 6px;
+    font-size: 11px;
+}
+
+.gs-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.gs-field-tag {
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 700;
+}
+
+.gs-field-tag.is-required {
+    background: var(--warning-bg);
+    color: var(--warning-dark);
+}
+
+.gs-field-tag.is-ready {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+}
+
+.gs-field-tag.is-muted {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.gs-metric-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.gs-metric-inline.is-warn {
+    background: var(--warning-bg);
+    color: var(--warning-dark);
+}
+
+.gs-basemap-secondary {
+    padding-top: 6px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+}
+
+/* Auto mode: highlight primary box-pick action, tone down secondary file/TOC pickers */
+.gs-source-auto.is-attention :deep(.pick-btn) {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+    font-weight: 700;
+}
+
+.gs-source-auto.is-attention :deep(.pick-btn:hover:not(:disabled)) {
+    filter: brightness(1.06);
+    color: var(--text-on-brand);
+}
+
+.gs-source-auto :deep(.extent-dropzone) {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.16);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.03);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+}
+
+.gs-source-auto :deep(.extent-dropzone:hover) {
+    border-color: rgba(var(--brand-primary-rgb), 0.45);
+    background: rgba(var(--brand-primary-rgb), 0.06);
+    color: var(--brand-primary-dark);
+}
+
+.gs-source-auto :deep(.extent-dropzone-sub) {
+    display: none;
+}
+
+.gs-source-auto :deep(.toc-btn) {
+    height: 27px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.04);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+}
+
+.gs-source-auto :deep(.toc-btn:hover:not(:disabled)) {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    color: var(--text-primary);
 }
 
 .gs-stepper {
@@ -2031,6 +2664,9 @@
 
 @media (pointer: coarse) {
     .gs-step-tab,
+    .gs-mode-tab,
+    .gs-ai-entry-btn,
+    .gs-auto-step,
     .gs-context-pill,
     .gs-ratio-card,
     .gs-format-card,

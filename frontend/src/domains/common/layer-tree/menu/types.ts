@@ -14,6 +14,8 @@ export interface TocMenuItem {
     danger?: boolean;
     /** 分隔线标记 */
     divider?: boolean;
+    /** 分组小标题（不可点击） */
+    sectionLabel?: string;
     /** 子菜单项（存在即渲染为可展开分组） */
     children?: TocMenuItem[];
     /** 渲染层解析出的图标组件（Vue 组件对象） */
@@ -53,6 +55,7 @@ export interface TocMenuCapabilities {
     canExportGeoJSON?: boolean;
     canExportKML?: boolean;
     canExportKMZ?: boolean;
+    canExportTIF?: boolean;
     canZoom?: boolean;
     canImportTo3D?: boolean;
     /** 三维图层可一键导入到二维引擎（矢量类 / 有原始文件的 GeoTIFF） */
@@ -77,6 +80,7 @@ export interface TocMenuCapabilities {
     /** 三维数据专属 */
     canSetHeight?: boolean;
     canSetMaterial?: boolean;
+    canSetBrightness?: boolean;
     canSetExtrusionField?: boolean;
     canReposition?: boolean;
     canFitTerrain?: boolean;
@@ -86,6 +90,7 @@ export interface TocMenuCapabilities {
     heightRange?: { min?: number; max?: number; step?: number } | null;
     currentHeight?: number;
     materialMode?: string;
+    brightness?: number;
     extrusionField?: string;
     extrusionFields?: string[];
 }
@@ -119,6 +124,7 @@ export interface TocMenuNode {
     heightRange?: { min?: number; max?: number; step?: number } | null;
     baseHeight?: number;
     materialMode?: string;
+    brightness?: number;
     extrusionField?: string;
     extrusionFields?: string[];
     [key: string]: any;

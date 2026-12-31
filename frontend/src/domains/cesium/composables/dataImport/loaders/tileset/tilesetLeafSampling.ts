@@ -125,6 +125,17 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
         );
         const cc = Cesium.Cartographic.fromCartesian(centerWorld);
         if (!cc || !Number.isFinite(minH)) return null;
+        // 大尺寸平底 box 的 8 角 minH 会被地球曲率拉低（6km 跨度可达 -6m）；
+        // 优先取盒心底面高程作为基底高度，足迹四角仍保留给地形起伏校验。
+        // 兼容局部 Z 轴朝下/倒置的 OBB：取 center ± zAxis 中高程较低者作为真实基底高程
+        const faceA = Cesium.Cartographic.fromCartesian(
+            Cesium.Matrix4.multiplyByPoint(M, new Cesium.Cartesian3(b[0] - b[9], b[1] - b[10], b[2] - b[11]), new Cesium.Cartesian3()),
+        );
+        const faceB = Cesium.Cartographic.fromCartesian(
+            Cesium.Matrix4.multiplyByPoint(M, new Cesium.Cartesian3(b[0] + b[9], b[1] + b[10], b[2] + b[11]), new Cesium.Cartesian3()),
+        );
+        const faceMinH = [faceA?.height, faceB?.height].filter((v): v is number => Number.isFinite(v));
+        const baseH = faceMinH.length > 0 ? Math.min(...faceMinH) : minH;
         const hx = Math.hypot(b[3], b[4], b[5]);
         const hy = Math.hypot(b[6], b[7], b[8]);
         const area = 4 * hx * hy;
@@ -132,7 +143,7 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
         return {
             lonRad: cc.longitude,
             latRad: cc.latitude,
-            baseH: minH,
+            baseH,
             tight: true,
             weight: Number.isFinite(area) && area > 0 ? area : undefined,
             footprint: {

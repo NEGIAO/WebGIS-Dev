@@ -114,6 +114,7 @@
             @send="sendMessage"
             @stop="stopGeneration"
             @quick-command="handleQuickCommand"
+            @skill-prompt="handleSuggest"
         />
     </div>
 </template>

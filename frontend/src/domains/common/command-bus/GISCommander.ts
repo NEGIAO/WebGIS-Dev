@@ -34,6 +34,13 @@ export interface GISCommanderDeps {
      * 缺失时 enable_compass 返回结构化不可用，而不是静默失败。
      */
     compassEnable?: (params?: any) => Promise<any>;
+    /** AI 影像地理重建 Skill 工具集合（由宿主注入，纯前端执行） */
+    georefTools?: {
+        inspectGeorefPipeline: (params?: any) => Promise<any>;
+        runGeorefPipeline: (params?: any, ctx?: any) => Promise<any>;
+        resumeGeorefPipeline: (params?: any, ctx?: any) => Promise<any>;
+        exportGeorefRasterById: (rasterId: string) => Promise<any>;
+    };
 }
 
 export function createGISCommander({
@@ -42,6 +49,7 @@ export function createGISCommander({
     getLayers,
     getMeasureResult,
     compassEnable,
+    georefTools,
 }: GISCommanderDeps = {}) {
     /**
      * 当前视图中心所在城市（用于文本检索的 city 限定），按约 1km 网格缓存。
@@ -386,6 +394,39 @@ export function createGISCommander({
         return result;
     }
 
+    /** 导出 GeoTIFF 栅格（支持暂存 rasterId 或已加载 2D/3D 图层 layerId）。 */
+    async function exportLayerTif(params: any = {}) {
+        const rasterId = String(params?.rasterId || '').trim();
+        if (rasterId) {
+            if (!georefTools?.exportGeorefRasterById) {
+                return { success: false, code: 'GEOREF_TOOLS_UNAVAILABLE', message: '当前会话尚未挂载影像重建导出工具' };
+            }
+            return georefTools.exportGeorefRasterById(rasterId);
+        }
+        return execute('exportLayerTif', params);
+    }
+
+    function inspectGeorefPipeline(params: any = {}) {
+        if (!georefTools?.inspectGeorefPipeline) {
+            return Promise.resolve({ success: false, code: 'GEOREF_TOOLS_UNAVAILABLE', message: '当前会话尚未挂载 AI 影像重建工具' });
+        }
+        return georefTools.inspectGeorefPipeline(params);
+    }
+
+    function runGeorefPipeline(params: any = {}, execCtx?: any) {
+        if (!georefTools?.runGeorefPipeline) {
+            return Promise.resolve({ success: false, code: 'GEOREF_TOOLS_UNAVAILABLE', message: '当前会话尚未挂载 AI 影像重建工具' });
+        }
+        return georefTools.runGeorefPipeline(params, execCtx);
+    }
+
+    function resumeGeorefPipeline(params: any = {}, execCtx?: any) {
+        if (!georefTools?.resumeGeorefPipeline) {
+            return Promise.resolve({ success: false, code: 'GEOREF_TOOLS_UNAVAILABLE', message: '当前会话尚未挂载 AI 影像重建工具' });
+        }
+        return georefTools.resumeGeorefPipeline(params, execCtx);
+    }
+
     /**
      * 把搜索命中的地点作为图层落到 TOC（符号化沿用各引擎的默认样式）。
      *
@@ -596,6 +637,10 @@ export function createGISCommander({
         zoomToLayer,
         soloLayer,
         exportLayerGeoJson,
+        exportLayerTif,
+        inspectGeorefPipeline,
+        runGeorefPipeline,
+        resumeGeorefPipeline,
         removeLayer,
         dispose,
     };

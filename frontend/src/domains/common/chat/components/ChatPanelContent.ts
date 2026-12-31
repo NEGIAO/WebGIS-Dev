@@ -35,6 +35,7 @@ import { createChatSession } from '@common/chat/composables/useChatSession';
 import { createGISCommander } from '@common/command-bus/GISCommander';
 import { AgentExecutor } from '@common/chat/agent/AgentExecutor';
 import { createCompassAgentTool } from '@common/chat/agent/agentCompassTool';
+import { createGeorefSkillTools } from '@common/chat/skills/georefSkillExecutor';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import type { BasemapQuickCommand } from '@common/chat/constants/basemapQuickCommands';
 import { useChatStore } from '@common/chat/stores/useChatStore';
@@ -311,9 +312,16 @@ export class Instance {
 				compassStore: useCompassStore(),
 				getMapContext: this.mapContextApi.captureMapContext,
 			});
+			const georefTools = createGeorefSkillTools({
+				commandBus: this.agentMapCommandBus,
+				getMapContext: this.mapContextApi.captureMapContext,
+				getViewportExtent: this.mapContextApi.getViewportExtent,
+				t: this.t,
+			});
 			this.gisCommander.value = createGISCommander({
 				commandBus: this.agentMapCommandBus,
 				compassEnable: compassTool.enableCompass,
+				georefTools,
 				getMapContext: this.mapContextApi.captureMapContext,
 				getLayers: this.mapContextApi.listLayers,
 				getMeasureResult: this.mapContextApi.getMeasureResult,

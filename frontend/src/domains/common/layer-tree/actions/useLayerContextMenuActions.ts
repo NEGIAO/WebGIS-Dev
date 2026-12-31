@@ -1,3 +1,5 @@
+import { showOverlay } from '@common/ui/loading';
+
 function extractSourceUrl(source: any) {
     if (!source) return '';
 
@@ -111,7 +113,43 @@ export function useLayerContextMenuActions({
             return;
         }
 
-        window.prompt(`${normalizedName} 图源 URL`, sourceUrl);
+        showOverlay({
+            title: `${normalizedName} 图源 URL`,
+            icon: 'link',
+            tone: 'brand',
+            size: 'md',
+            fields: [
+                {
+                    key: 'url',
+                    type: 'readonly',
+                    value: sourceUrl,
+                    copyable: true,
+                    autofocus: true,
+                },
+            ],
+            buttons: [
+                {
+                    id: 'copy',
+                    label: '复制 URL',
+                    variant: 'primary',
+                    icon: 'link',
+                    closeOnClick: false,
+                    onClick: async () => {
+                        const copied = await copyTextToClipboard(sourceUrl);
+                        if (copied) {
+                            message?.success?.(`已复制 ${normalizedName} 图源 URL`);
+                        } else {
+                            message?.error?.(`复制 ${normalizedName} 图源 URL 失败`);
+                        }
+                    },
+                },
+                {
+                    id: 'close',
+                    label: '关闭',
+                    variant: 'secondary',
+                },
+            ],
+        });
     };
 
     const handleLayerContextAction = async (payload: any = {}) => {

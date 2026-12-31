@@ -207,6 +207,7 @@ export class Instance {
     public addUserDataLayer!: (...args: any[]) => any;
     public exportUserLayerGeoJSON!: (payload?: { layerId?: string }) => any;
     public exportUserLayerFor3D!: (payload?: { layerId?: string }) => any;
+    public exportUserLayerRasterSource!: (payload?: { layerId?: string }) => any;
     public activateInteraction!: (type: string) => void;
     public clearInteractions!: () => void;
     public getCurrentLocation!: (...args: any[]) => any;
@@ -776,6 +777,7 @@ export class Instance {
         onUnmounted(unregisterImport);
         this.exportUserLayerGeoJSON = containerActions.exportUserLayerGeoJSON;
         this.exportUserLayerFor3D = containerActions.exportUserLayerFor3D;
+        this.exportUserLayerRasterSource = containerActions.exportUserLayerRasterSource;
         this.activateInteraction = drawingActions.activateInteraction;
         this.clearInteractions = drawingActions.clearInteractions;
         this.getCurrentLocation = getCurrentLocation;

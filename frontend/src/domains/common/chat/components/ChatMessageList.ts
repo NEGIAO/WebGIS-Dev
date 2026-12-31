@@ -152,6 +152,7 @@ export class Instance {
 		{ key: 'search', icon: Box, hint: this.t('chat.heroCardHints.search'), prompt: this.t('chat.suggestions.search') },
 		{ key: 'weather', icon: CloudSun, hint: this.t('chat.heroCardHints.weather'), prompt: this.t('chat.suggestions.weather') },
 		{ key: 'compass', icon: Compass, hint: this.t('chat.heroCardHints.compassFengShui'), prompt: this.t('chat.suggestions.compassFengShui') },
+		{ key: 'georef', icon: Sparkles, hint: this.t('chat.heroCardHints.georef'), prompt: this.t('chat.suggestions.georef') },
 	]);
 
 	public heroMode = computed(() => this.props.messages.length <= 1 && !this.props.isLoading);

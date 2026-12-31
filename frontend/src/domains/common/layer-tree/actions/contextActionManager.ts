@@ -18,6 +18,7 @@ function canLayerExportFormat(layerActions: any, format: string) {
     if (format === 'geojson') return layerActions.canExportGeoJSON !== false;
     if (format === 'kml') return layerActions.canExportKML !== false;
     if (format === 'kmz') return layerActions.canExportKMZ !== false;
+    if (format === 'tif') return layerActions.canExportTIF === true;
 
     return true;
 }

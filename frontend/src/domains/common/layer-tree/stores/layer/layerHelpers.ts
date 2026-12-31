@@ -32,6 +32,7 @@ export type StandardLayerCapabilities = {
     canExportGeoJSON?: boolean;
     canExportKML?: boolean;
     canExportKMZ?: boolean;
+    canExportTIF?: boolean;
     exportFormats?: string[];
     openAoiPanel?: boolean;
     zoom?: boolean;
@@ -310,30 +311,41 @@ export function normalizeExportFormats(rawFormats: unknown): string[] {
 /**
  * 解析图层能力
  */
+export function hasRasterExportSource(layer: any): boolean {
+    const meta = layer?.metadata || {};
+    if (meta.transferFile || meta.transferData || meta.transferBlob || meta.transferUrl) {
+        return true;
+    }
+    return layer?.standardTocItem?.metadata?.canExportTif === true;
+}
+
 export function resolveLayerCapabilities(
     layer: LayerStoreLayer,
     group: string,
     standardItem: StandardTOCItem | null,
 ): StandardLayerCapabilities {
     const coordinateOpsSupported = supportsCoordinateOperations(layer);
+    const rasterLayer = isRasterLayer(layer);
+    const rasterExportAvailable = rasterLayer && hasRasterExportSource(layer);
 
     const defaults: StandardLayerCapabilities = {
         attribute: hasAttributeFeatures(layer),
         // 量算需可写要素属性：矢量、非栅格、且确有要素；路线层不参与
         calcGeometry:
             group !== 'route' &&
-            !isRasterLayer(layer) &&
+            !rasterLayer &&
             (hasAttributeFeatures(layer) || Array.isArray(layer?.features)),
-        style: !isRasterLayer(layer),
+        style: !rasterLayer,
         label: isLabelGroupCapable(group) && canToggleLabel(layer),
         copyCoordinates: coordinateOpsSupported && layerHasCoordinates(layer),
         toggleLayerCRS: coordinateOpsSupported,
-        exportLayerData: coordinateOpsSupported,
+        exportLayerData: coordinateOpsSupported || rasterExportAvailable,
         canExportCSV: coordinateOpsSupported,
         canExportTXT: coordinateOpsSupported,
         canExportGeoJSON: coordinateOpsSupported,
         canExportKML: coordinateOpsSupported,
         canExportKMZ: coordinateOpsSupported,
+        canExportTIF: rasterExportAvailable,
         openAoiPanel: false,
         zoom: true,
         remove: true,
@@ -347,38 +359,42 @@ export function resolveLayerCapabilities(
 
     const explicitFormats = normalizeExportFormats(merged.exportFormats);
     const hasExplicitFormats = explicitFormats.length > 0;
-    const exportEnabled = merged.exportLayerData !== false && coordinateOpsSupported;
+    const vectorExportEnabled = merged.exportLayerData !== false && coordinateOpsSupported;
+    const rasterExportEnabled = merged.exportLayerData !== false && rasterExportAvailable;
 
     merged.canExportCSV =
-        exportEnabled &&
+        vectorExportEnabled &&
         merged.canExportCSV !== false &&
         (!hasExplicitFormats || explicitFormats.includes('csv'));
     merged.canExportTXT =
-        exportEnabled &&
+        vectorExportEnabled &&
         merged.canExportTXT !== false &&
         (!hasExplicitFormats || explicitFormats.includes('txt'));
     merged.canExportGeoJSON =
-        exportEnabled &&
+        vectorExportEnabled &&
         merged.canExportGeoJSON !== false &&
         (!hasExplicitFormats || explicitFormats.includes('geojson'));
     merged.canExportKML =
-        exportEnabled &&
+        vectorExportEnabled &&
         merged.canExportKML !== false &&
         (!hasExplicitFormats || explicitFormats.includes('kml'));
     merged.canExportKMZ =
-        exportEnabled &&
+        vectorExportEnabled &&
         merged.canExportKMZ !== false &&
         (!hasExplicitFormats || explicitFormats.includes('kmz'));
+    merged.canExportTIF =
+        rasterExportEnabled &&
+        merged.canExportTIF !== false &&
+        (!hasExplicitFormats || explicitFormats.includes('tif'));
 
-    merged.exportLayerData =
-        exportEnabled &&
-        !!(
-            merged.canExportCSV ||
-            merged.canExportTXT ||
-            merged.canExportGeoJSON ||
-            merged.canExportKML ||
-            merged.canExportKMZ
-        );
+    merged.exportLayerData = !!(
+        merged.canExportCSV ||
+        merged.canExportTXT ||
+        merged.canExportGeoJSON ||
+        merged.canExportKML ||
+        merged.canExportKMZ ||
+        merged.canExportTIF
+    );
 
     if (group === 'route') {
         merged.style = false;

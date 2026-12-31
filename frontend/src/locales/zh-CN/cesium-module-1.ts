@@ -15,6 +15,8 @@ export default {
         description: 'Cesium 原生光照 + Tellux 增强大气 + 高级后效（全部可选）',
         enableLighting: '日照',
         enableLightingTip: 'Cesium globe.enableLighting：启用日照贴图',
+        sunLightIntensity: '太阳光强度',
+        sunLightIntensityTip: '调整场景主光源（SunLight）强度，改善 PBR 三维模型在低太阳高度角或背光下的暗淡问题',
         showGroundAtmosphere: '地面大气',
         showGroundAtmosphereTip: 'globe.showGroundAtmosphere：地面大气光晕',
         groundAtmosphereAutoFade: '大气高度渐隐',

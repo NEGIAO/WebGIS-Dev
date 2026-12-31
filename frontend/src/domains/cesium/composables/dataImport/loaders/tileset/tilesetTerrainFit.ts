@@ -264,13 +264,18 @@ async function tryApplyTerrainConform({
     const baselineMatrix = withGroundTranslation(tileset, Cesium, baselineOffset);
     const transMat = baselineOffset !== 0 ? buildVerticalTranslation(Cesium, tileset.boundingSphere.center, baselineOffset) : null;
     const baselineTranslation = transMat ? { x: transMat[12], y: transMat[13], z: transMat[14] } : null;
-    const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid, detailGrid, baselineTranslation });
-    if (!conformState) return null;
-    // 基线由 modelMatrix 承担，残差由顶点着色器承担，两者互补不叠加。
+    // 先更新 modelMatrix，再登记包围盒外扩保护与 shader，防止 updateTransform 覆盖外扩结果。
     const prevMatrix = Cesium.Matrix4.clone(tileset.modelMatrix || Cesium.Matrix4.IDENTITY);
     const prevOriginMatrix = tileset._originMatrix ? Cesium.Matrix4.clone(tileset._originMatrix) : undefined;
     tileset.modelMatrix = baselineMatrix;
     tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
+    const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid, detailGrid, baselineTranslation });
+    if (!conformState) {
+        tileset.modelMatrix = prevMatrix;
+        if (prevOriginMatrix) tileset._originMatrix = prevOriginMatrix;
+        else delete tileset._originMatrix;
+        return null;
+    }
     try {
         syncTilesetTerrainConformShader(tileset, Cesium);
     } catch (error) {
@@ -391,8 +396,10 @@ export async function fitTilesetToTerrain({
             fitResidual = est.residual;
             if (est.residual.reason === 'terrain-relief') {
                 // 单一刚性平移无解：先尝试逐顶点贴合，失败才退回「保留原始高程」。
+                // 逐顶点贴合已确认数据为近似平坦底面，改用中位基底高避开大范围外缘盒子曲率沉降偏低。
+                const conformBaseH = sortedPercentile(baseHs, 0.5);
                 const conform = await tryApplyTerrainConform({
-                    tileset, viewer, Cesium, samples, baseH: bottomH,
+                    tileset, viewer, Cesium, samples, baseH: conformBaseH,
                     terrainRelief: Number(est.residual.span) || 0, rootJson, region,
                     isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
                 });
@@ -506,8 +513,10 @@ export async function refitTilesetToTerrain({
         }
         if (est.residual.reason === 'terrain-relief') {
             // 新地形起伏同样超出刚性配准能力：重建逐顶点网格（位移量依赖具体地形）。
+            const conformBaseHs = samples.map((s: any) => Number(s.baseH)).filter(Number.isFinite).sort((a: number, b: number) => a - b);
+            const conformBaseH = conformBaseHs.length ? sortedPercentile(conformBaseHs, 0.5) : (Number(geo.bottomH) || 0);
             const conform = await tryApplyTerrainConform({
-                tileset, viewer, Cesium, samples, baseH: Number(geo.bottomH) || 0,
+                tileset, viewer, Cesium, samples, baseH: conformBaseH,
                 terrainRelief: Number(est.residual.span) || 0, region,
                 isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
             });

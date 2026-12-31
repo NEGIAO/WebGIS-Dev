@@ -3,7 +3,7 @@
  * 由 zh-CN.js 按命名空间拆分；键名与层级保持原样，勿手工改键。
  */
 export default {
-    /** 通用对话框 / 确认框（UiDialog、confirm） */
+    /** 通用遮罩弹层 / 确认框（GlobalLoading、confirm） */
     dialog: {
         title: '请确认',
         confirm: '确定',
@@ -14,6 +14,7 @@ export default {
         search: '搜索选项',
         noResults: '没有匹配选项',
         layers: '图层',
+        aiAssistant: 'AI 助手',
         news: '新闻',
         draw: '绘制',
         measure: '测量',

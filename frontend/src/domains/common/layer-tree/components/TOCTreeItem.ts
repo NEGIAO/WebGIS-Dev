@@ -22,6 +22,7 @@ import {
 	Calculator,
 	ChevronRight,
 	Copy,
+	Cuboid,
 	Droplet,
 	Eraser,
 	Eye,
@@ -39,11 +40,14 @@ import {
 	MapPin,
 	MoreHorizontal,
 	Mountain,
+	MoveVertical,
 	Paintbrush,
 	Palette,
 	Pencil,
 	PencilLine,
+	RotateCcw,
 	Scan,
+	Sparkles,
 	Table,
 	Tag,
 	Trash2,
@@ -90,6 +94,14 @@ const MENU_ICONS: Record<string, any> = {
 	'set-nodata': Eraser,
 	'set-color-ramp': Palette,
 	'toggle-raster-extent': Scan,
+	'export-extent-layer': Layers,
+	'set-height': MoveVertical,
+	'set-material': Sparkles,
+	'set-brightness': Sparkles,
+	'set-extrusion-field': Cuboid,
+	'fit-terrain': Mountain,
+	'fit-terrain-view': Scan,
+	'reset-terrain': RotateCcw,
 	properties: Info,
 	zoom: ZoomIn,
 	'import-to-3d': Boxes,
@@ -235,6 +247,7 @@ export class Instance {
 		const canExportGeoJSON = actions.canExportGeoJSON !== false && canExportData;
 		const canExportKML = actions.canExportKML !== false && canExportData;
 		const canExportKMZ = actions.canExportKMZ !== false && canExportData;
+		const canExportTIF = actions.canExportTIF === true && canExportData;
 
 		return {
 			canView: !!actions.viewEvent,
@@ -254,6 +267,7 @@ export class Instance {
 			canExportGeoJSON,
 			canExportKML,
 			canExportKMZ,
+			canExportTIF,
 			canZoom: !!actions.zoom,
 			canImportTo3D: !!actions.importTo3D,
 			canImportTo2D: !!actions.importTo2D,
@@ -272,6 +286,7 @@ export class Instance {
 			// 三维数据专属（cesium:* 节点扩展字段）
 			canSetHeight: !!actions.setHeight && !!this.props.node?.heightRange,
 			canSetMaterial: !!actions.setMaterial,
+			canSetBrightness: !!actions.setBrightness,
 			canSetExtrusionField: !!actions.setExtrusionField,
 			canReposition: !!actions.reposition,
 			canFitTerrain: !!actions.fitTerrain,
@@ -280,7 +295,8 @@ export class Instance {
 			canStretchHeight: !!actions.stretchHeight,
 			heightRange: this.props.node?.heightRange || null,
 			currentHeight: this.props.node?.baseHeight ?? 0,
-			materialMode: this.props.node?.materialMode || 'baimo',
+			materialMode: this.props.node?.materialMode || 'gradient',
+			brightness: Number.isFinite(Number(this.props.node?.brightness)) ? Number(this.props.node.brightness) : 1.0,
 			extrusionField: String(this.props.node?.extrusionField ?? ''),
 			extrusionFields: Array.isArray(this.props.node?.extrusionFields) ? this.props.node.extrusionFields : [],
 		};
@@ -462,6 +478,14 @@ export class Instance {
 			? (event.target as HTMLSelectElement).value
 			: String(event);
 		this.emitAction('data-set-material', { layerId: this.props.node.id, mode });
+	};
+
+	/** 三维数据：调节 3D Tiles 环境光亮度系数（滑杆连续交互） */
+	public handleBrightnessChange = (event: Event) => {
+		const value = (event.target as HTMLInputElement).value;
+		const rawBrightness = Number(value);
+		const brightness = Math.min(4, Math.max(0.2, Number.isFinite(rawBrightness) ? rawBrightness : 1));
+		this.emitAction('data-set-brightness', { layerId: this.props.node.id, brightness });
 	};
 
 	/** 三维矢量数据：切换高度拉伸字段 */

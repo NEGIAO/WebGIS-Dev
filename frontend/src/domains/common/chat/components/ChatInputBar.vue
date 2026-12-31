@@ -27,6 +27,17 @@
                     >
                         <Layers3 :size="15" />
                     </button>
+                    <button
+                        class="tool-btn skill-btn"
+                        type="button"
+                        :class="{ 'is-open': skillOpen }"
+                        :title="t('chat.georefSkillsTitle')"
+                        :aria-expanded="skillOpen"
+                        :disabled="isLoading"
+                        @click="toggleSkill"
+                    >
+                        <Sparkles :size="15" />
+                    </button>
                     <span
                         v-if="mapContextLabel"
                         class="map-ctx-chip"
@@ -96,6 +107,28 @@
                             {{ t(cmd.labelKey) }}
                         </button>
                     </div>
+                </div>
+            </div>
+        </Transition>
+
+        <!-- AI 影像重建技能快捷入口 -->
+        <Transition name="quick-pop">
+            <div
+                v-if="skillOpen"
+                class="quick-panel"
+                @click.stop
+            >
+                <div class="quick-panel-title">{{ t('chat.georefSkillsTitle') }}</div>
+                <div class="quick-grid">
+                    <button
+                        v-for="item in georefSkills"
+                        :key="item.id"
+                        type="button"
+                        class="quick-item"
+                        @click="pickSkill(item)"
+                    >
+                        {{ t(item.labelKey) }}
+                    </button>
                 </div>
             </div>
         </Transition>

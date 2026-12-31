@@ -1,37 +1,5 @@
 <template>
     <div class="panel-shell building-panel">
-        <!-- 合规确认对话框：复用 UiDialog 原语（焦点陷阱 / Esc / 滚动锁 / modal-high 层级） -->
-        <UiDialog
-            :open="complianceDialogOpen"
-            size="sm"
-            layer="modal-high"
-            tone="warning"
-            :title="t('shell.buildings.complianceTitle')"
-            @update:open="onComplianceDialogOpenChange"
-        >
-            <p class="bf-dialog-message">
-                {{ t('shell.buildings.compliancePopup') }}
-            </p>
-            <template #footer>
-                <div class="bf-dialog-actions">
-                    <button
-                        type="button"
-                        class="panel-btn panel-btn-ghost"
-                        @click="resolveComplianceDialog(false)"
-                    >
-                        {{ t('shell.buildings.complianceCancel') }}
-                    </button>
-                    <button
-                        type="button"
-                        class="panel-btn panel-btn-primary"
-                        @click="resolveComplianceDialog(true)"
-                    >
-                        {{ t('shell.buildings.complianceContinue') }}
-                    </button>
-                </div>
-            </template>
-        </UiDialog>
-
         <div class="panel-header-bar">
             <span class="panel-header-icon">
                 <Building2 :size="16" />
@@ -845,21 +813,6 @@
     font-size: 11px;
 }
 
-/* ── 合规对话框内容 ── */
-.bf-dialog-message {
-    margin: 0;
-    color: var(--toc-text-secondary);
-    font-size: 12px;
-    line-height: 1.7;
-    white-space: pre-line;
-}
-
-.bf-dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-}
-
 .bf-surface :deep(.overlay-toggle-btn.is-hidden) {
     border: 1px dashed rgba(var(--shadow-rgb, 20, 45, 25), 0.28);
 }
@@ -886,8 +839,7 @@
         min-height: 40px;
     }
 
-    .bf-actions .panel-btn,
-    .bf-dialog-actions .panel-btn {
+    .bf-actions .panel-btn {
         min-height: 44px;
     }
 

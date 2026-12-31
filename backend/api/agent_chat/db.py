@@ -231,7 +231,7 @@ def _upsert_agent_user_config_sync(username: str, updates: Dict[str, Any], updat
 
     if "timeout_seconds" in updates:
         raw_val = updates.get("timeout_seconds")
-        merged["timeout_seconds"] = None if raw_val is None else _safe_parse_int(raw_val, DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 180)
+        merged["timeout_seconds"] = None if raw_val is None else _safe_parse_int(raw_val, DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 360)
     if "max_tokens" in updates:
         raw_val = updates.get("max_tokens")
         merged["max_tokens"] = None if raw_val is None else _safe_parse_int(raw_val, DEFAULT_AGENT_MAX_TOKENS, 1, 131072)
@@ -395,7 +395,7 @@ def _get_agent_provider_config_sync() -> Dict[str, Any]:
         config_values.get(CONFIG_KEY_TIMEOUT_SECONDS),
         DEFAULT_AGENT_TIMEOUT_SECONDS,
         5,
-        180,
+        360,
     )
     max_tokens = _safe_parse_int(
         config_values.get(CONFIG_KEY_MAX_TOKENS),
@@ -458,7 +458,7 @@ def _set_agent_provider_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
         rows_to_upsert.append(
             (
                 CONFIG_KEY_TIMEOUT_SECONDS,
-                str(_safe_parse_int(updates["timeout_seconds"], DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 180)),
+                str(_safe_parse_int(updates["timeout_seconds"], DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 360)),
                 now_iso,
             )
         )
@@ -636,7 +636,7 @@ def _resolve_effective_agent_runtime_sync(username: str) -> Dict[str, Any]:
         "model_locked": bool(runtime_model_locked),
         "available_models": available_models,
         "system_prompt": _normalize_system_prompt(str(user_cfg.get("system_prompt") or provider.get("system_prompt") or DEFAULT_AGENT_SYSTEM_PROMPT)),
-        "timeout_seconds": _safe_parse_int(user_cfg.get("timeout_seconds"), int(provider.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS), 5, 180),
+        "timeout_seconds": _safe_parse_int(user_cfg.get("timeout_seconds"), int(provider.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS), 5, 360),
         # V3.7.15：运行时 clamp 上限对齐 schema（131072）——原跟随 DEFAULT（65536），
         # 管理面保存 131072 会被此处静默压回（分层不一致陷阱）
         "max_tokens": _safe_parse_int(user_cfg.get("max_tokens"), int(provider.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS), 1, 131072),

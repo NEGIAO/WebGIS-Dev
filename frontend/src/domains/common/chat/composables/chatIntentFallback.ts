@@ -137,10 +137,8 @@ export function detectGISIntent(userMsg: any) {
     // Never turn pasted URLs into Agent tool calls.
     if (/https?:\/\/[^\s]+/i.test(rawMsg)) return null;
 
-    // V3.7.9：图层管理类意图不参与正则兜底。
-    // 兜底拿不到 layerId，只会退化成 search_and_zoom("有哪些图层") 这种必然失败的搜索；
-    // 这类请求必须交给 LLM 的 Function Calling（先 list_layers 再操作）。
-    if (/(图层|layer)/i.test(rawMsg)) return null;
+    // 图层管理类/影像重建类意图不参与正则兜底，交给 LLM Function Calling 编排
+    if (/(图层|layer|影像重建|ai重建|生图|图生图|矢量化|遥感解译|地块提取|耕地提取|建筑提取|建筑物提取|道路提取|路网提取|水体提取|植被提取|土地利用|超分|超分辨率|续跑|断点续跑|\.tiff?\b|geotiff)/i.test(rawMsg)) return null;
 
     // 天气必须排在搜索之前：SEARCH_PATTERNS 的「查找?」会把「**查**询北京的天气」里的
     // 单个「查」当作搜索动词，解析出 "询北京的天气和温度" 这种垃圾 query。
@@ -227,6 +225,10 @@ export function getToolDisplayName(name: string, args: Record<string, any> = {})
         zoom_to_layer: `缩放到图层：${escapeHtml(args.layerId || '未指定')}`,
         solo_layer: `只显示图层：${escapeHtml(args.layerId || '未指定')}`,
         export_layer_geojson: `导出图层要素：${escapeHtml(args.layerId || '未指定')}`,
+        export_layer_tif: `导出 GeoTIFF：${args.layerId || args.rasterId || '未指定'}`,
+        inspect_georef_pipeline: '预检 AI 影像重建参数与额度',
+        run_georef_pipeline: `执行 AI 影像重建：${args.taskPreset || '自动'}`,
+        resume_georef_pipeline: `续跑 AI 影像重建${args.fromStage ? `（从 ${args.fromStage}）` : ''}`,
         remove_layer: `删除图层：${escapeHtml(args.layerId || '未指定')}`,
     };
     return displayNames[name] || `执行工具：${escapeHtml(name)}`;

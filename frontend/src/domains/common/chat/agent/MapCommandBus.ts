@@ -34,6 +34,8 @@ const COMMAND_SPECS: Readonly<Record<string, MapCommandSpec>> = Object.freeze({
     soloLayer: { supportedViews: ['ol', 'cesium'] },
     // 图层导出（L3-D 补齐 3D 无头 GeoJSON 序列化；非矢量 3D 图层返回 UNSUPPORTED_LAYER_TYPE）。
     exportLayerGeoJson: { supportedViews: ['ol', 'cesium'] },
+    // 栅格 GeoTIFF 无损导出（支持 2D OL 与 3D Cesium 已加载的 TIF 图层）。
+    exportLayerTif: { supportedViews: ['ol', 'cesium'] },
     // 图层删除（V3.7.10）：双引擎。不可撤销，提示词强制要求先 list_layers 确认目标。
     removeLayer: { supportedViews: ['ol', 'cesium'] },
 });

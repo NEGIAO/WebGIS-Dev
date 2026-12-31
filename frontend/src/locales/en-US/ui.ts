@@ -12,7 +12,7 @@ export default {
     controls: {
         search: 'Search options',
         noResults: 'No matching options',
-        layers: 'Layers', news: 'News', draw: 'Draw', measure: 'Measure',
+        layers: 'Layers', aiAssistant: 'AI Assistant', news: 'News', draw: 'Draw', measure: 'Measure',
         mark: 'Mark', more: 'Swipe', adcode: 'District', download: 'Download',
         analyze: 'Analyze', log: 'Logs', toolbox: 'Toolbox', style: 'Style',
         styleTemplate: 'Style Templates', styleEdit: 'Style Editor',

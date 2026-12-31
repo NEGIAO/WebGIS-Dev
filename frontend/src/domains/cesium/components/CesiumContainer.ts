@@ -523,6 +523,7 @@ export class Instance {
             zoomToRemoteService: layers.zoomToRemoteService,
             getRsvcHandlers: () => ({
                 setMaterial: dataOpsHandlers.handleDataSetMaterial,
+                setBrightness: dataOpsHandlers.handleDataSetBrightness,
                 reposition: dataOpsHandlers.handleDataReposition,
                 stretchHeight: dataOpsHandlers.handleDataStretchHeight,
             }),

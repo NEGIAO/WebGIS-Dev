@@ -20,7 +20,7 @@ DEFAULT_AGENT_SYSTEM_PROMPT = get_str(
     "AGENT_SYSTEM_PROMPT",
     "You are the WebGIS assistant. Reply in concise Chinese unless the user asks for another language.",
 ).strip()
-DEFAULT_AGENT_TIMEOUT_SECONDS = get_int("AGENT_TIMEOUT_SECONDS", 45, minimum=5, maximum=180)
+DEFAULT_AGENT_TIMEOUT_SECONDS = get_int("AGENT_TIMEOUT_SECONDS", 90, minimum=5, maximum=360)
 # V3.7.8：思考型模型（qwen4-max / deepseek-v4.1 等）思考+正文共享 max_tokens 预算，
 # 32768 对重度推理偏紧——默认与上限同步上调（配额折算按实际 usage，无资费风险）
 DEFAULT_AGENT_MAX_TOKENS = get_int("AGENT_MAX_TOKENS", 65536, minimum=1, maximum=131072)

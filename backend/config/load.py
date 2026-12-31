@@ -409,7 +409,7 @@ def _build_settings() -> BackendSettings:
         agent_api_key=get_str("AGENT_API_KEY", ""),
         agent_base_url=get_str("AGENT_BASE_URL"),
         agent_model=get_str("AGENT_MODEL", ""),
-        agent_timeout_seconds=get_int("AGENT_TIMEOUT_SECONDS", 45, minimum=5, maximum=300),
+        agent_timeout_seconds=get_int("AGENT_TIMEOUT_SECONDS", 90, minimum=5, maximum=360),
         amap_web_service_key=get_str("AMAP_WEB_SERVICE_KEY", "")
         or get_str("AMAP_KEY", "")
         or get_str("GAODE_KEY", ""),

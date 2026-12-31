@@ -286,6 +286,25 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
 
             return result;
         },
+        /** 读取当前 2D/3D 视口 WGS84 外包框（只读，供 AI 影像重建 Skill 默认范围推导） */
+        getViewportExtent() {
+            if (is3DMode.value) {
+                const viewer = cesiumContainerRef.value?.getViewer?.();
+                const Cesium = cesiumContainerRef.value?.getCesium?.();
+                if (!viewer || viewer.isDestroyed?.()) return null;
+                const rect = viewer.camera?.computeViewRectangle?.(viewer.scene?.globe?.ellipsoid);
+                if (!rect || !Cesium?.Math?.toDegrees) return null;
+                const minLon = Math.max(-180, Math.min(180, Cesium.Math.toDegrees(rect.west)));
+                const minLat = Math.max(-90, Math.min(90, Cesium.Math.toDegrees(rect.south)));
+                const maxLon = Math.max(-180, Math.min(180, Cesium.Math.toDegrees(rect.east)));
+                const maxLat = Math.max(-90, Math.min(90, Cesium.Math.toDegrees(rect.north)));
+                if (![minLon, minLat, maxLon, maxLat].every(Number.isFinite)) return null;
+                // 跨日期变更线或退化视口返回 null，避免下游算出负宽度
+                if (minLon >= maxLon || minLat >= maxLat) return null;
+                return { minLon, minLat, maxLon, maxLat };
+            }
+            return mapContainerRef.value?.getMapExtent?.() || null;
+        },
         /**
          * 读取最近一次测量结果（2D / 3D 均支持）。
          *

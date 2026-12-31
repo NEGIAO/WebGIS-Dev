@@ -450,6 +450,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             canExportGeoJSON: capabilities.canExportGeoJSON === true,
             canExportKML: capabilities.canExportKML === true,
             canExportKMZ: capabilities.canExportKMZ === true,
+            canExportTIF: capabilities.canExportTIF === true,
             openAoiPanel: capabilities.openAoiPanel === true || isSearchPointLayer,
             aoiPanelPayload: {
                 layerId: layer.id,
