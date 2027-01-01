@@ -2,7 +2,7 @@
  * 高德矢量瓦片解码与五层统一 GeoJSON 出口（浏览器版）。
  *
  * 功能：帧解包（4 字节大端帧长 + gzip + protobuf）→ 按层 schema 解码 → 五层（poi/road/region/building/transit）
- *   统一提取为 WGS-84 GeoJSON 要素（精简输出：building 仅 height_m，region 仅 region_class，其余仅 name）。
+ *   统一提取为 WGS-84 GeoJSON 要素（精简输出：building 仅 height_m，其余图层仅 render_cls）。
  * 参数：瓦片二进制（`decodeAmapTile` / `parseAmapTile`）与解析结果 + 层名（`layerFeatures`）。
  * 返回：见各导出函数签名。
  * 核心逻辑：逐函数对齐参考脚本 `amap_vector_fetch.mjs` 的 `decodeTile` / `parseTile` / `layerFeatures` /
@@ -11,7 +11,15 @@
 
 import { path2GlobalInt, tileBoundsInt } from './coords';
 import { decodeMsg, toHex, type Spec } from './pbf';
-import { getAmapStyleMap, type AmapStyleRegionSeg } from './styleMap';
+import {
+    isLabelOnlyLine,
+    lookupRegionClass,
+    resolvePoiRenderClass,
+    resolveRegionLineRenderClass,
+    resolveRegionRenderClass,
+    resolveRoadRenderClass,
+    resolveTransitRenderClass,
+} from './styleMap';
 import {
     AREA_EPS,
     GEOM_EPS,
@@ -31,120 +39,120 @@ const same = (itemSpec: Spec): Spec => ({
     4: { t: 'msg', k: 'items', spec: itemSpec },
 });
 
-/** 点要素（poi / transit.points）：PointFeatureMulti -> PointFeature */
+/** 点要素（poi / transit.points）：仅解码 pos 与 uid，其余无用字段 wire 级直接 skip */
 const S_POINT: Spec = {
-    1: { t: 'lang', k: 'nameLoc' },
-    2: { t: 'u32', k: 'drawOrder' },
-    3: { t: 'str', k: 'rti' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
     4: { t: 'pv', k: 'pos' },
-    5: { t: 'lang', k: 'nameEng' },
+    5: { t: 'skip' },
     6: { t: 'u32', k: 'uid' },
-    7: { t: 'lang', k: 'nameMulti' },
-    8: { t: 'lang', k: 'nameZh' },
+    7: { t: 'skip' },
+    8: { t: 'skip' },
 };
 const S_POINT_M: Spec = {
-    1: { t: 'u32', k: 'minZoom' },
-    2: { t: 'u32', k: 'maxZoom' },
-    3: { t: 'u32', k: 'rank' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
     4: { t: 'msg', k: 'points', spec: S_POINT },
 };
 
-/** 道路线：RoadLineMulti -> RoadLine */
+/** 道路线：仅解码 line，其余名称/盾牌/排序字段 wire 级直接 skip */
 const S_ROADLINE: Spec = {
-    1: { t: 'lang', k: 'nameLoc' },
-    2: { t: 'u32', k: 'rank' },
-    3: { t: 'str', k: 'shield' },
-    4: { t: 'u32', k: 'shieldType' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
+    4: { t: 'skip' },
     5: { t: 'pz', k: 'line' },
-    6: { t: 'lang', k: 'nameEng' },
-    7: { t: 'u32', k: 'uid' },
-    8: { t: 'lang', k: 'nameMulti' },
-    9: { t: 'lang', k: 'nameZh' },
+    6: { t: 'skip' },
+    7: { t: 'skip' },
+    8: { t: 'skip' },
+    9: { t: 'skip' },
 };
 const S_ROADLINE_M: Spec = {
-    1: { t: 'u32', k: 'minZoom' },
-    2: { t: 'u32', k: 'maxZoom' },
-    3: { t: 'u32', k: 'drawOrder' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
     4: { t: 'msg', k: 'roadLines', spec: S_ROADLINE },
 };
 
-/** 通用线要素（road/transit.lines/region.lines）：LineFeatureMulti -> LineFeature */
+/** 通用线要素（transit.lines / region.lines）：仅解码 line */
 const S_LINEF: Spec = {
-    1: { t: 'lang', k: 'nameLoc' },
-    2: { t: 'u32', k: 'rank' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
     3: { t: 'pz', k: 'line' },
-    4: { t: 'lang', k: 'nameEng' },
-    5: { t: 'u32', k: 'uid' },
-    6: { t: 'lang', k: 'nameMulti' },
-    7: { t: 'lang', k: 'nameZh' },
+    4: { t: 'skip' },
+    5: { t: 'skip' },
+    6: { t: 'skip' },
+    7: { t: 'skip' },
 };
 const S_LINEF_M: Spec = {
-    1: { t: 'u32', k: 'minZoom' },
-    2: { t: 'u32', k: 'maxZoom' },
-    3: { t: 'u32', k: 'drawOrder' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
     4: { t: 'msg', k: 'lineFeatures', spec: S_LINEF },
 };
 
-/** 建筑面：ShapeFeatureMulti -> ShapeFeature */
+/** 建筑面：仅解码 polygon 与 mainBuildingHeight */
 const S_SHAPE: Spec = {
-    1: { t: 'lang', k: 'nameLoc' },
-    2: { t: 'u32', k: 'rank' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
     3: { t: 'pz', k: 'polygon' },
-    4: { t: 'u32', k: 'uid' },
+    4: { t: 'skip' },
     5: { t: 'u32', k: 'mainBuildingHeight' },
-    6: { t: 'str', k: 'bz' },
-    7: { t: 'lang', k: 'nameEng' },
-    8: { t: 'lang', k: 'nameMulti' },
-    9: { t: 'lang', k: 'nameZh' },
+    6: { t: 'skip' },
+    7: { t: 'skip' },
+    8: { t: 'skip' },
+    9: { t: 'skip' },
 };
 const S_SHAPE_M: Spec = {
-    1: { t: 'u32', k: 'minZoom' },
-    2: { t: 'u32', k: 'maxZoom' },
-    3: { t: 'u32', k: 'drawOrder' },
+    1: { t: 'skip' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
     4: { t: 'msg', k: 'shapeFeatures', spec: S_SHAPE },
 };
 
-/** 通用面要素（region/transit.polygons）：PolygonFeature 自带 minZoom/maxZoom/drawOrder/rank + GeometryPolygon */
+/** 通用面要素（region / transit.polygons）：保留 minZoom/maxZoom/drawOrder 供 LOD 去重与接缝缝合 */
 const S_GEOMPOLY: Spec = { 1: { t: 'pz', k: 'polygon' } };
 const S_POLYF: Spec = {
     1: { t: 'u32', k: 'minZoom' },
     2: { t: 'u32', k: 'maxZoom' },
-    3: { t: 'lang', k: 'nameLoc' },
+    3: { t: 'skip' },
     4: { t: 'u32', k: 'drawOrder' },
-    5: { t: 'u32', k: 'rank' },
+    5: { t: 'skip' },
     6: { t: 'msg', k: 'polygons', spec: S_GEOMPOLY },
-    7: { t: 'lang', k: 'nameEng' },
-    8: { t: 'u32', k: 'uid' },
+    7: { t: 'skip' },
+    8: { t: 'skip' },
 };
 
-/** 五层顶层容器（Pii / tile_region 为层级元数据，未知字段自动 fN） */
+/** 五层顶层容器（Pii / tile_region 直接 skip） */
 const S_POI: Spec = {
     1: { t: 'msg', k: 'points', spec: same(S_POINT_M) },
-    2: { t: 'str', k: 'Pii' },
-    3: { t: 'str', k: 'tile_region' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
 };
 const S_ROAD: Spec = {
     1: { t: 'msg', k: 'roadLines', spec: same(S_ROADLINE_M) },
-    2: { t: 'str', k: 'Pii' },
-    3: { t: 'str', k: 'tile_region' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
 };
 const S_REGION: Spec = {
     1: { t: 'msg', k: 'polygons', spec: same(S_POLYF) },
     2: { t: 'msg', k: 'lines', spec: same(S_LINEF_M) },
-    3: { t: 'str', k: 'Pii' },
-    4: { t: 'str', k: 'tile_region' },
+    3: { t: 'skip' },
+    4: { t: 'skip' },
 };
 const S_BUILDING: Spec = {
     1: { t: 'msg', k: 'buildings', spec: same(S_SHAPE_M) },
-    2: { t: 'str', k: 'Pii' },
-    3: { t: 'str', k: 'tile_region' },
+    2: { t: 'skip' },
+    3: { t: 'skip' },
 };
 const S_TRANSIT: Spec = {
     1: { t: 'msg', k: 'lines', spec: same(S_LINEF_M) },
     2: { t: 'msg', k: 'points', spec: same(S_POINT_M) },
     3: { t: 'msg', k: 'polygons', spec: same(S_POLYF) },
-    4: { t: 'str', k: 'Pii' },
-    5: { t: 'str', k: 'tile_region' },
+    4: { t: 'skip' },
+    5: { t: 'skip' },
 };
 
 /** 层 type 码 → 解码 spec（0=poi, 1=road, 2=region, 3=building, 4=transit） */
@@ -368,30 +376,27 @@ export function regionClassOf(
     return 'other';
 }
 
-/** Multi 包装 / 直挂 feature 统一展平（meta 取 item 级 minZoom/maxZoom/drawOrder/rank，缺席填 null） */
-const META_KEYS = ['minZoom', 'maxZoom', 'drawOrder', 'rank'];
-function itemsOf(group: any): Array<{ meta: Record<string, any>; feats: any[] }> {
-    const out: Array<{ meta: Record<string, any>; feats: any[] }> = [];
+/** Multi 包装 / 直挂 feature 统一展平（仅保留拓扑需要的 minZoom / drawOrder） */
+function itemsOf(group: any): Array<{ meta: { minZoom: number | null; drawOrder: number | null }; feats: any[] }> {
+    const out: Array<{ meta: { minZoom: number | null; drawOrder: number | null }; feats: any[] }> = [];
     for (const it of group.items || []) {
         const inner = it.shapeFeatures || it.roadLines || it.lineFeatures || it.points || null;
-        const meta: Record<string, any> = {};
-        for (const k of META_KEYS) meta[k] = it[k] !== undefined ? it[k] : null;
-        out.push({ meta, feats: inner || [it] });
+        out.push({
+            meta: {
+                minZoom: it.minZoom !== undefined ? it.minZoom : null,
+                drawOrder: it.drawOrder !== undefined ? it.drawOrder : null,
+            },
+            feats: inner || [it],
+        });
     }
     return out;
 }
 
-/** 仅提取名称字段（nameZh 优先，其次 nameLoc），不再复制多语言对象与其余非必要属性 */
-function extractFeatureName(f: any): string {
-    return (
-        (f.nameZh && f.nameZh[0] && f.nameZh[0].name) ||
-        (f.nameLoc && f.nameLoc[0] && f.nameLoc[0].name) ||
-        ''
-    );
-}
-
 /**
- * 从单个 parsed tile 提取某类图层的全局精确整数 `(R, N)` 要素（不做 WGS-84 投影/裁剪）。
+ * 从单个 parsed tile 提取某类图层的全局精确整数 `(R, N)` 要素（极速精简模式）。
+ * 每组仅查一次 `render_cls` 与 `isLabelOnlyLine`，导出端仅保留：
+ * - `building`: `{ height_m }`
+ * - `poi` / `road` / `region` / `transit`: `{ render_cls }`
  */
 export function extractAmapTileFeaturesInt(
     parsed: AmapParsedTile,
@@ -399,9 +404,11 @@ export function extractAmapTileFeaturesInt(
 ): AmapIntFeature[] {
     const recs: AmapIntFeature[] = [];
     const wantClass = layerName.startsWith('region_') ? layerName.slice(7) : null;
+    const parentTile = `${parsed.z}_${parsed.x}_${parsed.y}`;
     for (const l of parsed.layers) {
         if (wantClass ? l.name !== 'region' : l.name !== layerName) continue;
         if (!l.load) continue;
+        const layerTile = `${l.z}_${l.x}_${l.y}`;
         const groupSets: Array<[string | null, any[]]> = l.type === 2
             ? [
                 ['polygons', l.load.polygons || []],
@@ -425,58 +432,54 @@ export function extractAmapTileFeaturesInt(
         for (const [cont, gs] of groupSets) {
             for (const g of gs || []) {
                 const res = g.resolution ?? 12;
+                const isLine = l.type === 2 && cont === 'lines';
+                const rk = resolveKeys(l.name, g.mainKey, g.subKey);
+                // 注记引导线（如 20014|2 宽河注记线、20040|* 山脉注记线）整组跳过，避免黑线并省下几何解码
+                if (isLine && isLabelOnlyLine(rk.mk, rk.sk)) continue;
                 const bounds = tileBoundsInt(l.x, l.y, l.z, res);
+                const rcHint = (l.type === 2 && !isLine) || (l.type === 4 && cont === 'polygons')
+                    ? lookupRegionClass(rk.mk, rk.sk)
+                    : null;
+                const styleClsHint = rcHint === 'water' ? '水面' : rcHint === 'green' ? '绿地' : null;
+                const groupRenderCls = l.type === 0
+                    ? resolvePoiRenderClass(rk.mk, rk.sk)
+                    : l.type === 1
+                        ? resolveRoadRenderClass(rk.mk)
+                        : isLine
+                            ? resolveRegionLineRenderClass(rk.mk, rk.sk)
+                            : l.type === 4
+                                ? resolveTransitRenderClass(cont as 'lines' | 'points' | 'polygons', rk.mk, rk.sk)
+                                : '';
                 for (const { meta, feats: its } of itemsOf(g)) {
-                    const isLine = l.type === 2 && cont === 'lines';
-                    const rk = resolveKeys(l.name, g.mainKey, g.subKey);
-                    let styleSeg: AmapStyleRegionSeg | null = null;
-                    if (l.type === 2 && !isLine) {
-                        const sm = getAmapStyleMap();
-                        const segs = sm.regionSub[`${rk.mk}|${rk.sk}`] || [];
-                        const z0 = parsed.z;
-                        styleSeg =
-                            segs.find((x) => x.z[0] <= z0 && z0 <= x.z[1]) ||
-                            segs
-                                .slice()
-                                .sort(
-                                    (a, b) =>
-                                        Math.abs(a.z[0] - z0) - Math.abs(b.z[0] - z0),
-                                )[0] ||
-                            null;
-                    }
                     const regionClass = l.type === 2
-                        ? regionClassOf(
-                            rk.mk,
-                            rk.sk,
-                            meta.drawOrder,
-                            isLine,
-                            styleSeg ? styleSeg.cls : null,
-                        )
-                        : null;
+                        ? regionClassOf(rk.mk, rk.sk, meta.drawOrder, isLine, styleClsHint)
+                        : (l.type === 4 && cont === 'polygons')
+                            ? regionClassOf(rk.mk, rk.sk, meta.drawOrder, false, styleClsHint)
+                            : null;
                     if (wantClass && regionClass !== wantClass) continue;
+                    const itemRenderCls = l.type === 2 && !isLine
+                        ? resolveRegionRenderClass(rk.mk, rk.sk, meta.drawOrder, regionClass || 'other')
+                        : groupRenderCls;
                     for (const f of its) {
                         if (!f || typeof f !== 'object') continue;
-                        // 仅保留内部拓扑（去重/接缝/LOD/审计）必需键与每层单一导出键；
-                        // 最终 GeoJSON 出口由 emitAmapGeoJsonFeature -> slimAmapProperties 统一裁剪。
                         const rec: Record<string, any> = {
                             layer: l.name,
                             mainKey: rk.mk,
                             subKey: rk.sk,
-                            tile: `${parsed.z}_${parsed.x}_${parsed.y}`,
-                            layer_tile: `${l.z}_${l.x}_${l.y}`,
+                            resolution: res,
+                            tile: parentTile,
+                            layer_tile: layerTile,
                         };
-                        if (l.name === 'region') {
-                            rec.resolution = res;
-                            if (meta.minZoom != null) rec.minZoom = meta.minZoom;
-                            if (meta.drawOrder != null) rec.drawOrder = meta.drawOrder;
-                            if (regionClass) rec.region_class = regionClass;
-                        } else if (l.name === 'building') {
+                        if (l.type === 3) {
                             if (f.mainBuildingHeight !== undefined) rec.height_m = f.mainBuildingHeight;
-                            if (f.bz) rec.bz = f.bz;
                         } else {
-                            const nm = extractFeatureName(f);
-                            if (nm) rec.name = nm;
-                            if (l.name === 'poi' && f.rti !== undefined && f.rti !== '') rec.rti = f.rti;
+                            rec.render_cls = itemRenderCls;
+                            if (l.type === 0 && f.uid != null) rec.uid = f.uid;
+                            if (regionClass) rec.region_class = regionClass;
+                            if ((l.type === 2 && !isLine) || (l.type === 4 && cont === 'polygons')) {
+                                if (meta.minZoom != null) rec.minZoom = meta.minZoom;
+                                if (meta.drawOrder != null) rec.drawOrder = meta.drawOrder;
+                            }
                         }
                         if (
                             (l.type === 0 || (l.type === 4 && cont === 'points')) &&

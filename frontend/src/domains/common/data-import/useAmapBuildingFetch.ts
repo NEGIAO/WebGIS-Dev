@@ -23,8 +23,9 @@ import { toSpecGeoJSON } from './useTencentBuildingFetch';
 import { wgs84ToGcj02 } from './crs/coordTransform';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 
-/** 抓取级别：固定 14（实测该接口仅 z14 瓦片含楼栋层，z13/z15 下发的 pbf 为空包） */
+/** 默认抓取级别：14（含三维建筑与全量 5 类图层；可选 12 抓中比例尺路网/区域/POI/交通） */
 export const AMAP_DEFAULT_ZOOM = 14;
+export const AMAP_ZOOM_OPTIONS = [12, 14] as const;
 /** 范围边长上限（度）：z14 瓦片大，0.2° 约 190 块/24 批可接受；腾讯 z18 仍须 0.05 */
 export const AMAP_MAX_EDGE_DEG = 0.2;
 /** 批间隔毫秒：与抓取器建议一致，禁止调小 */

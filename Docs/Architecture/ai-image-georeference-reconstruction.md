@@ -512,3 +512,17 @@ sequenceDiagram
 | 权威目录树 | `Docs/Guide/backend-structure.md`、`Docs/Guide/frontend-structure.md` |
 
 > 阅读顺序建议：先看本文 §3 数学不变量与 §5.7 矢量化调优沉淀 → §6 前端工作流与坑点 → 后端 `router.py` / `vectorize_engine.py` / `vectorize_geometry.py` → 前端 `useGeorefVectorize.ts` / `georefVectorizeUtils.ts` / `GeorefVectorizeWorkbench.vue/.ts`。
+
+---
+
+## 12. 大范围分幅并行重建与第三方 ZIP 批处理（2026-12-31）
+
+针对大范围高精重建场景，在保留单幅 `1×1` 契约的前提下扩展标准图幅切分（`1×1 / 2×2 / 3×3 / 4×4`，上限 16 幅）：
+
+- **内边对称重叠与坐标守恒（`grid_engine.py`）**：仅对相邻内边外扩 `overlap_ratio`（默认 `6%`，范围 `0%..20%`），外轮廓严格钳制在父 `extent` 内（回读偏差 `< 1e-6`）；全区去重瓦片上限 `1024`，拼接画布长边上限 `8192`。
+- **双融合策略**：
+  - `center_crop`（`auto` 命中分类/Chroma-Key 提取预设）：`NEAREST` 缩放 + 重叠带中线 Voronoi 精确裁剪，保证跨缝纯色零混色与连续矢量化；
+  - `feather`（`auto` 命中超分/风格化/地形晕渲）：`LANCZOS` 缩放 + 8 轮 Jacobi 重叠区均值差柔和色彩均衡（单通道钳制 `[-12, +12]`）+ 二维可分离余弦羽化（外边界权重恒 `1.0`）。透明通道使用独立几何权重 `acc_w_geom` 归一化，保留半透明边缘。
+- **一键全流程并行调度（`pipeline_grid_runner.py`）**：单任务内按 `GEOREF_TILE_CONCURRENCY`（默认 `9`，范围 `1..16`）并发波次调用生图 API（同 `prompt`），瞬时上游错误（429/502/503/504）自动退避重试 1 次；单幅成功立即落盘断点检查点；部分失败自动退还失败/未执行子图预扣额度，40 分钟窗口内续跑仅补跑未完成子图（零重复扣费）；`raster_cache` 与 `pipeline_checkpoint` 总容量上限均为 `384 MB`。
+- **第三方分步 ZIP 闭环（`grid_router.py`）**：`POST /api/georef/export-grid` 与 `POST /api/georef/from-geotiff-grid` 导出含 `manifest.georef-grid.json`、`README.txt` 与 `tiles/<stem>_rXX_cYY.{png,georef.json}` 的标准 ZIP 包；`POST /api/georef/restore-grid` 支持多图/整包 ZIP 上传（防 zip-slip，≤64 文件 / ≤128 MB），按 `rXX_cYY` 正则 → stem → 内嵌 tEXt → sidecar 智能匹配融合合并为 GeoTIFF。
+- **前端与 Agent Skill**：`ExtentPicker` 叠加虚线分幅格网预览；`GeorefOneClickWorkbench`、`GeorefPipelineProgress`（实时 `R×C` 矩阵）、`GeorefStudio` + `GeorefGridRestoreBox` 及 `georefSkill` 均已打通。

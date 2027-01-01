@@ -3,19 +3,16 @@
  * 说    明：四步聚焦向导——1 导出 ZIP/PNG 坐标包 → 2 AI 生图提示词 → 3 坐标重建（GeoTIFF 暂存 / 3D Tiles）
  *           → 4 可选影像矢量化（支持免重传复用步骤 3 暂存 GeoTIFF）。
  */
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type Ref, type SetupContext } from 'vue';
 import {
-    computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch,
-    type ExtractPropTypes, type Ref, type SetupContext,
-} from 'vue';
-import {
-    Archive, ArrowLeft, ArrowRight, Bot, Box, Check, CheckCircle2, ChevronDown, ChevronUp,
-    Clipboard, Download, FileText, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw,
-    Shapes, SlidersHorizontal, Sparkles, TriangleAlert, Upload, X, XCircle,
+    Archive, ArrowLeft, ArrowRight, Bot, Box, Check, CheckCircle2, ChevronDown, ChevronUp, Clipboard, Download,
+    FileText, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw, Shapes, SlidersHorizontal, Sparkles, TriangleAlert, Upload, X, XCircle,
 } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import GeorefAiGenerateWorkbench from './GeorefAiGenerateWorkbench.vue';
+import GeorefGridRestoreBox from './GeorefGridRestoreBox.vue';
 import GeorefOneClickWorkbench from './GeorefOneClickWorkbench.vue';
 import GeorefPipelineProgress from './GeorefPipelineProgress.vue';
 import GeorefVectorizeWorkbench from './GeorefVectorizeWorkbench.vue';
@@ -23,48 +20,28 @@ import { loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import { formatMetric, metadataToBlob } from '@common/data-import/utils/georefTransfer';
 import type { GeorefAspectRatioId } from '@common/data-import/utils/georefAspectRatio';
 import {
-    CROPLAND_PARCEL_SAMPLE_COLORS,
-    DEFAULT_GEOREF_PROMPT_PRESET_ID,
-    GEOREF_PROMPT_PRESETS,
-    LAND_COVER_FIXED_PALETTE,
-    resolveGeorefPromptPreset,
-    type GeorefPromptPresetId,
+    CROPLAND_PARCEL_SAMPLE_COLORS, DEFAULT_GEOREF_PROMPT_PRESET_ID, GEOREF_PROMPT_PRESETS,
+    LAND_COVER_FIXED_PALETTE, resolveGeorefPromptPreset, type GeorefPromptPresetId,
 } from '@common/data-import/utils/georefPromptPresets';
+import { GEOREF_GRID_PRESETS, getGridPresetId } from '@common/data-import/utils/georefGridUtils';
 import { copyToClipboard } from '@common/utils/clipboard';
 import { useMessage } from '@common/shell/useMessage';
 import { useChatStore } from '@common/chat/stores/useChatStore';
 import { useLocale } from '@common/app/useLocale';
 import {
-    GEOREF_LOCAL_TIF_TIER_DEFS,
-    GEOREF_QUALITY_TIER_DEFS,
-    GEOREF_RATIO_PREVIEW_BOXES,
-    buildGeorefAutoParamSummary,
-    buildGeorefAutoSteps,
-    buildGeorefContextPills,
-    buildGeorefPromptText,
-    type GeorefRestoreMode,
+    GEOREF_LOCAL_TIF_TIER_DEFS, GEOREF_QUALITY_TIER_DEFS, GEOREF_RATIO_PREVIEW_BOXES,
+    buildGeorefAutoParamSummary, buildGeorefAutoSteps, buildGeorefContextPills, buildGeorefPromptText, type GeorefRestoreMode,
 } from '../utils/georefPromptBuilder';
-import {
-    bindBasemapSyncHost,
-    pushBasemapToMapHost,
-    useGeorefBasemapSync,
-} from '../composables/useGeorefBasemapSync';
+import { bindBasemapSyncHost, pushBasemapToMapHost, useGeorefBasemapSync } from '../composables/useGeorefBasemapSync';
 import { useGeorefDropzone } from '../composables/useGeorefDropzone';
-import {
-    isGoogleImageryPreset,
-    useGeorefExport,
-    type GeorefExportController,
-} from '../composables/useGeorefExport';
+import { isGoogleImageryPreset, useGeorefExport, type GeorefExportController } from '../composables/useGeorefExport';
+import { useGeorefGridRestore, type GeorefGridRestoreController } from '../composables/useGeorefGridRestore';
 import { useGeorefRestore } from '../composables/useGeorefRestore';
 import { useGeorefAiGenerate, type GeorefAiGenerateController } from '../composables/useGeorefAiGenerate';
 import { useGeorefPipeline, type GeorefPipelineController } from '../composables/useGeorefPipeline';
 import type { GeorefPipelineSnapshot } from '@/api/georef';
 import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
-import {
-    useGeorefVectorize,
-    type GeorefVectorizeController,
-    type StagedVectorizeSource,
-} from '../composables/useGeorefVectorize';
+import { useGeorefVectorize, type GeorefVectorizeController, type StagedVectorizeSource } from '../composables/useGeorefVectorize';
 
 type EmitsType = ['close', 'restore-ready'];
 type WizardStep = 1 | 2 | 3 | 4;
@@ -89,7 +66,7 @@ export default defineComponent({
     components: {
         AccordionCard, Archive, ArrowLeft, ArrowRight, Bot, Box, Check, CheckCircle2, ChevronDown,
         ChevronUp, Clipboard, Download, ExtentPicker, FileText, GeorefAiGenerateWorkbench,
-        GeorefOneClickWorkbench, GeorefPipelineProgress, GeorefVectorizeWorkbench, HardDrive,
+        GeorefGridRestoreBox, GeorefOneClickWorkbench, GeorefPipelineProgress, GeorefVectorizeWorkbench, HardDrive,
         ImagePlus, KeyRound, Layers, Loader2, RefreshCw, Shapes, SlidersHorizontal, Sparkles,
         ThemedSelect, TriangleAlert, Upload, X, XCircle,
     },
@@ -123,10 +100,13 @@ export class Instance {
     private dropzone!: DropzoneMembers;
     private restoreState!: RestoreMembers;
     public exportState!: GeorefExportController;
+    public gridRestore!: GeorefGridRestoreController;
     public aiGenerate!: GeorefAiGenerateController;
     public pipeline!: GeorefPipelineController;
     public tiffSource!: GeorefTiffSourceController;
     public vectorize!: GeorefVectorizeController;
+    public manualRasterSubMode = ref<'single' | 'grid'>('single');
+    public readonly gridPresets = GEOREF_GRID_PRESETS;
     public readonly landCoverPalette = LAND_COVER_FIXED_PALETTE;
     public readonly croplandSampleColors = CROPLAND_PARCEL_SAMPLE_COLORS;
     public readonly promptPresets = GEOREF_PROMPT_PRESETS;
@@ -176,15 +156,12 @@ export class Instance {
         });
 
         this.exportState = useGeorefExport({
-            tileTemplate: this.basemapSync.tileTemplate,
-            activePreset: this.basemapSync.activePreset,
-            isBusyExternal: computed(() =>
-                (this.restoreState?.restoring.value ?? false) || (this.pipeline?.running.value ?? false),
-            ) as unknown as Ref<boolean>,
+            tileTemplate: this.basemapSync.tileTemplate, activePreset: this.basemapSync.activePreset,
+            isBusyExternal: computed(() => (this.restoreState?.restoring.value ?? false) || (this.pipeline?.running.value ?? false)) as unknown as Ref<boolean>,
             isUnmounted: () => this.isUnmounted,
             onAutoFillSidecar: (metaBlob, base) => this.autoFillSidecar(metaBlob, base),
-            message: this.message,
-            t: this.t,
+            onGridExported: (zipFile, manifest) => { this.gridRestore.setAutoManifest(zipFile, manifest); this.manualRasterSubMode.value = 'grid'; },
+            message: this.message, t: this.t,
         });
         const { dispose: _ed, scheduleEstimate: _se, refreshEstimate: _re, setExtractedExport: _ee, ...exportPublic } = this.exportState;
         void _ed; void _se; void _re; void _ee;
@@ -225,13 +202,24 @@ export class Instance {
             onRawGenerated: (file) => { this.dropzone.editedFile.value = file; },
             message: this.message, t: this.t,
         });
-        this.tiffSource = useGeorefTiffSource({
-            outputBase: this.exportState.outputBase, isUnmounted: () => this.isUnmounted,
-            message: this.message, t: this.t,
-            onExtracted: (payload) => {
-                this.exportState.setExtractedExport(payload);
-                this.autoFillSidecar(payload.metaBlob, payload.baseName);
+        this.gridRestore = useGeorefGridRestore({
+            outputBase: this.exportState.outputBase, blendMode: this.exportState.blendMode,
+            activePresetId: this.activePromptPresetId as Ref<string>, isUnmounted: () => this.isUnmounted,
+            onStagedMerged: (raster, summary) => {
+                this.restoreState.lastRestoredRaster.value = raster;
+                this.restoreState.restoreSummary.value = summary;
+                this.restoreState.aspectWarning.value = false;
+                this.restoreState.downscaledWarning.value = false;
+                this.restoreState.alphaPreserved.value = raster.alphaPreserved;
             },
+            message: this.message, t: this.t,
+        });
+        this.tiffSource = useGeorefTiffSource({
+            outputBase: this.exportState.outputBase, gridCols: this.exportState.gridCols,
+            gridRows: this.exportState.gridRows, overlapRatio: this.exportState.overlapRatio,
+            onGridExported: (zipFile, manifest) => { this.gridRestore.setAutoManifest(zipFile, manifest); this.manualRasterSubMode.value = 'grid'; },
+            isUnmounted: () => this.isUnmounted, message: this.message, t: this.t,
+            onExtracted: (payload) => { this.exportState.setExtractedExport(payload); this.autoFillSidecar(payload.metaBlob, payload.baseName); },
         });
         this.vectorize = useGeorefVectorize({
             outputBase: this.exportState.outputBase, isUnmounted: () => this.isUnmounted,
@@ -244,7 +232,9 @@ export class Instance {
             hasExtent: this.exportState.hasExtent, maxEdge: this.exportState.maxEdge,
             aspectRatioId: this.exportState.aspectRatioId, isZoomUnsupported: this.exportState.isZoomUnsupported,
             localTifFile: this.tiffSource.localTifFile, localTifMaxEdge: this.tiffSource.localTifMaxEdge,
-            outputBase: this.exportState.outputBase, activePromptPresetId: this.activePromptPresetId,
+            outputBase: this.exportState.outputBase, gridCols: this.exportState.gridCols,
+            gridRows: this.exportState.gridRows, overlapRatio: this.exportState.overlapRatio,
+            blendMode: this.exportState.blendMode as Ref<string>, activePromptPresetId: this.activePromptPresetId,
             aiGenerate: this.aiGenerate, vectorize: this.vectorize,
             isBusyExternal: computed(() => this.exportState.exporting.value || this.restoreState.restoring.value || this.vectorize.vectorizing.value),
             isUnmounted: () => this.isUnmounted,
@@ -315,10 +305,12 @@ export class Instance {
         const r = this.restoreState.lastRestoredRaster.value;
         return r ? { rasterId: r.rasterId, filename: r.filename, sizeBytes: r.sizeBytes, width: r.width, height: r.height } : null;
     });
+    public activeGridPresetId = computed(() => getGridPresetId(this.exportState.gridCols.value, this.exportState.gridRows.value));
     public promptText = computed(() => buildGeorefPromptText({
         estimate: this.exportState.estimate.value, expectedSize: this.exportState.expectedSize.value,
         aspectRatioId: this.exportState.aspectRatioId.value, bbox: this.exportState.bbox,
-        taskKey: this.activePromptPreset.value.taskKey, presetId: this.activePromptPresetId.value, t: this.t,
+        taskKey: this.activePromptPreset.value.taskKey, presetId: this.activePromptPresetId.value,
+        gridCount: this.exportState.subCount.value, t: this.t,
     }));
     public sidecarAutoReadyTitle = computed(() => {
         const meta = this.exportState.exported.value?.meta;
@@ -343,33 +335,26 @@ export class Instance {
     public isAiChannelActive = computed(() =>
         this.restoreState.restoreMode.value === 'raster' && this.aiGenerate.channel.value !== 'manual',
     );
+    public isGridMergeActive = computed(() =>
+        this.restoreState.restoreMode.value === 'raster' && this.aiGenerate.channel.value === 'manual' && this.manualRasterSubMode.value === 'grid',
+    );
     public isFooterBusy = computed(() => {
-        if (this.activeStep.value === 1) {
-            return this.tiffSource.sourceMode.value === 'localTif'
-                ? this.tiffSource.extractingLocalTif.value
-                : this.exportState.exporting.value;
-        }
-        if (this.activeStep.value === 3) {
-            return this.isAiChannelActive.value ? this.aiGenerate.generating.value : this.restoreState.restoring.value;
-        }
+        if (this.activeStep.value === 1) return this.tiffSource.sourceMode.value === 'localTif' ? this.tiffSource.extractingLocalTif.value : this.exportState.exporting.value;
+        if (this.activeStep.value === 3) return this.isAiChannelActive.value ? this.aiGenerate.generating.value : this.isGridMergeActive.value ? this.gridRestore.merging.value : this.restoreState.restoring.value;
         if (this.activeStep.value === 4) return this.vectorize.vectorizing.value;
         return false;
     });
     public canRunFooterPrimary = computed(() => {
         const step = this.activeStep.value;
-        if (step === 1) {
-            return this.tiffSource.sourceMode.value === 'localTif' ? this.tiffSource.canExtract.value : this.exportState.canExport.value;
-        }
+        if (step === 1) return this.tiffSource.sourceMode.value === 'localTif' ? this.tiffSource.canExtract.value : this.exportState.canExport.value;
         if (step === 2) return true;
-        if (step === 3) return this.isAiChannelActive.value ? this.aiGenerate.canGenerate.value : this.canRestore.value;
-        return this.vectorize.canVectorize.value
-            && !this.exportState.exporting.value
-            && !(this.pipeline?.running.value ?? false)
-            && !(this.aiGenerate?.generating.value ?? false);
+        if (step === 3) return this.isAiChannelActive.value ? this.aiGenerate.canGenerate.value : this.isGridMergeActive.value ? this.gridRestore.canMerge.value : this.canRestore.value;
+        return this.vectorize.canVectorize.value && !this.exportState.exporting.value && !(this.pipeline?.running.value ?? false) && !(this.aiGenerate?.generating.value ?? false);
     });
     public footerPrimaryLabel = computed(() => {
         const step = this.activeStep.value;
         if (step === 1) {
+            if (this.exportState.isTiled.value) return this.t('georef.exportGridZipBtn', { count: this.exportState.subCount.value });
             if (this.tiffSource.sourceMode.value === 'localTif') {
                 const mode = this.tiffSource.localTifExportMode.value;
                 return mode === 'jsonOnly' ? this.t('georef.extractJsonOnlyBtn') : mode === 'zip' ? this.t('georef.convertTifZipBtn') : this.t('georef.convertTifPngBtn');
@@ -377,7 +362,7 @@ export class Instance {
             return this.exportState.exportFormat.value === 'zip' ? this.t('georef.exportBtnZip') : this.t('georef.exportBtn');
         }
         if (step === 2) return this.promptJustCopied.value ? this.t('georef.promptCopiedState') : this.t('georef.copyPrompt');
-        if (step === 3) return this.isAiChannelActive.value ? this.t('georef.aiGenerateAndRestoreBtn') : this.restoreState.restoreBtnLabel.value;
+        if (step === 3) return this.isAiChannelActive.value ? this.t('georef.aiGenerateAndRestoreBtn') : this.isGridMergeActive.value ? this.t('georef.gridMergeBtn') : this.restoreState.restoreBtnLabel.value;
         return this.t('georef.vectorizeBtn');
     });
     public footerStatusText = computed(() => {
@@ -538,6 +523,7 @@ export class Instance {
         if (step === 2) { void this.copyPrompt(); return; }
         if (step === 3) {
             if (this.isAiChannelActive.value) void this.aiGenerate.generateAndRestore();
+            else if (this.isGridMergeActive.value) void this.gridRestore.executeMerge();
             else void this.restoreState.restoreTif();
             return;
         }

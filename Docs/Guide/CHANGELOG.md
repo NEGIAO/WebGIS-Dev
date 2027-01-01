@@ -6,6 +6,11 @@
 
 ## 版本记录
 
+### V3.7.66 (2027-01-01) — 大范围分幅并行 AI 影像重建、高德 MVT 底图与暂存区审查修复
+
+- **分幅重建**：新增 grid_engine/grid_mosaic/pipeline_grid_runner/grid_router，支持最多 4×4 分幅并行生图、断点续跑仅补跑失败幅、失败幅自动退费。
+- **审查修复**：`MAX_URL_LAYER_NUMBER` 同步为 307（新增 13 个高德 MVT 预设，修复 vitest 失败）；`GEOREF_TILE_CONCURRENCY` 默认值统一为 9（1–16）；`grid_mosaic` 校验清单画布与子图尺寸上限，防止恶意清单导致内存放大。
+
 ### V3.7.65 (2026-12-31) — AI 影像重建通用生图 API 与一键流水线、40min 断点续跑、Agent Skill、GeoTIFF 无损导出、统一弹层重构与四路审查收口
 
 > 审查与发布记录见 [2026-12-31-v3765-staged-review-release.md](../LLM_record/26-12/2026-12-31/2026-12-31-v3765-staged-review-release.md)；专题日志见 `Docs/LLM_record/26-12/2026-12-30/` 与 [2026-12-31-georef-timeout-resume-agent-skill-tif-export.md](../LLM_record/26-12/2026-12-31/2026-12-31-georef-timeout-resume-agent-skill-tif-export.md)。

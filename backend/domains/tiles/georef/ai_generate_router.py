@@ -79,9 +79,9 @@ logger = logging.getLogger(__name__)
 ai_generate_router = APIRouter(prefix="/api/georef", tags=["Georef AI Generate"])
 ai_generate_admin_router = APIRouter(prefix="/api/admin/georef", tags=["Georef AI Admin"])
 
-# 外部网络 IO 独立并发槽位，避免等待第三方生图时饿死本地 rasterio/shapely 计算队列
-_AI_GEN_SEMAPHORE = asyncio.BoundedSemaphore(4)
-_AI_GEN_QUEUE_TIMEOUT_SECONDS = 30.0
+# 外部网络 IO 独立并发槽位（对齐实际 magpie 11 账号 × 2 并发 = 22 池容量），避免等待第三方生图时饿死本地计算队列
+_AI_GEN_SEMAPHORE = asyncio.BoundedSemaphore(22)
+_AI_GEN_QUEUE_TIMEOUT_SECONDS = 120.0
 _MAX_PROMPT_CHARS = 8000
 
 _MIME_TO_EXT = {

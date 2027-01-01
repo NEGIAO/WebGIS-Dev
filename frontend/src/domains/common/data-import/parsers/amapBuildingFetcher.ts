@@ -39,7 +39,7 @@ const AMAP_UTF8_DECODER = new TextDecoder('utf-8');
 
 export const AMAP_TILE_SIZE = 256;
 
-/** 输出要素：底面面（WGS-84，RFC 7946 单次闭合）+ 仅保留楼高 `height_m`（米） */
+/** 输出要素：底面面（WGS-84，RFC 7946 单次闭合）+ 单一楼高属性 `height_m` */
 export interface AmapBuildingFeature {
     type: 'Feature';
     properties: {
@@ -143,27 +143,13 @@ function readFields(buf: Uint8Array, packedArrays: number[], one: PbfFieldHandle
     return o;
 }
 
-function readLanguage(buf: any) {
-    return readFields(buf, [], (f, wt, r, o) => {
-        if (f === 1 && wt === 2) o.name = r.str();
-        else if (f === 2 && wt === 2) o.lang = r.str();
-    });
-}
-
 function readShapeFeature(buf: any) {
     const o = readFields(
         buf,
         [3],
         (f, wt, r, o) => {
-            if (f === 1 && wt === 2) (o.nameLoc = o.nameLoc || []).push(readLanguage(r.bytes()));
-            else if (f === 2 && wt === 0) o.rank = r.u32();
-            else if (f === 4 && wt === 0) o.uid = r.u32();
-            else if (f === 5 && wt === 0) o.mainBuildingHeight = r.u32();
-            else if (f === 6 && wt === 2) o.bz = r.str();
-            else if ((f === 7 || f === 8 || f === 9) && wt === 2) {
-                const k = f === 9 ? 'nameZh' : f === 7 ? 'nameEng' : 'nameMulti';
-                (o[k] = o[k] || []).push(readLanguage(r.bytes()));
-            }
+            if (f === 5 && wt === 0) o.mainBuildingHeight = r.u32();
+            else r.skip(wt);
         },
     );
     o.polygon = o[3] || [];
@@ -441,18 +427,19 @@ export async function fetchAmapBuildings(
                                 );
                                 if (!polys.length) continue;
                                 const height = sf.mainBuildingHeight ?? 6;
+                                const mk = g.mainKey ?? 55001;
+                                const sk = g.subKey ?? 1;
                                 out.push({
                                     kind: 'polygon',
                                     polys,
                                     bounds,
                                     properties: {
                                         layer: 'building',
-                                        mainKey: g.mainKey ?? 55001,
-                                        subKey: g.subKey ?? 1,
+                                        mainKey: mk,
+                                        subKey: sk,
                                         height_m: height,
                                         tile: tileTag,
                                         layer_tile: `${lz}_${lx}_${ly}`,
-                                        ...(sf.bz ? { bz: sf.bz } : {}),
                                     },
                                 });
                             }
@@ -490,15 +477,34 @@ export async function fetchAmapBuildings(
         }
         if (!urls) continue;
         for (const u of urls) {
-            const r = await fetch(`${proxyBase}${u}`, { signal });
-            if (!r.ok) continue;
-            try {
-                const m = /\/pbf\/\d+\/(\d+)_(\d+)_(\d+)/.exec(u);
-                const tileTag = m ? `${m[3]}_${m[1]}_${m[2]}` : `${zoom}_?_?`;
-                const items = await decodePbfTileInt(await r.arrayBuffer(), tileTag);
-                rawInt.push(...items);
-            } catch {
-                // 单块失败跳过
+            let ab: ArrayBuffer | null = null;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                if (signal && signal.aborted) throw new DOMException('已取消', 'AbortError');
+                try {
+                    const r = await fetch(`${proxyBase}${u}`, { signal });
+                    if (!r.ok) {
+                        if ((r.status >= 500 || r.status === 429) && attempt < 2) {
+                            await sleep(250 * (attempt + 1), signal);
+                            continue;
+                        }
+                        break;
+                    }
+                    ab = await r.arrayBuffer();
+                    break;
+                } catch (err) {
+                    if (signal && signal.aborted) throw err;
+                    if (attempt < 2) await sleep(250 * (attempt + 1), signal);
+                }
+            }
+            if (ab) {
+                try {
+                    const m = /\/pbf\/\d+\/(\d+)_(\d+)_(\d+)/.exec(u);
+                    const tileTag = m ? `${m[3]}_${m[1]}_${m[2]}` : `${zoom}_?_?`;
+                    const items = await decodePbfTileInt(ab, tileTag);
+                    rawInt.push(...items);
+                } catch {
+                    // 单块失败跳过
+                }
             }
             await sleep(300, signal);
         }

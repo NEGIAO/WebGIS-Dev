@@ -113,6 +113,10 @@ export function buildPipelineStartFormData(params: {
     autoVectorize: boolean;
     isExtractPreset: boolean;
     vectorize: GeorefVectorizeController;
+    gridCols?: number;
+    gridRows?: number;
+    overlapRatio?: number;
+    blendMode?: string;
 }): FormData {
     const formData = new FormData();
     if (params.sourceMode === 'localTif') {
@@ -138,7 +142,7 @@ export function buildPipelineStartFormData(params: {
     const ai = params.aiGenerate;
     formData.append('task_preset', params.taskPreset);
     formData.append('prompt', ai.promptDraft.value.trim());
-    if (params.aspectRatioId && params.aspectRatioId !== 'free') {
+    if (params.aspectRatioId) {
         formData.append('aspect_ratio', params.aspectRatioId);
     }
     if (params.outputBase) formData.append('output_name', params.outputBase);
@@ -154,6 +158,12 @@ export function buildPipelineStartFormData(params: {
     }
 
     formData.append('auto_vectorize', params.autoVectorize ? 'true' : 'false');
+    if (params.gridCols && params.gridRows && params.gridCols * params.gridRows > 1) {
+        formData.append('grid_cols', String(params.gridCols));
+        formData.append('grid_rows', String(params.gridRows));
+        formData.append('overlap_ratio', String(params.overlapRatio ?? 0.06));
+        formData.append('blend_mode', String(params.blendMode || 'auto'));
+    }
     // 仅在 Step 4 控制器配置非空有效类别时覆盖，否则交由后端按 task_preset 默认策略自动解析
     if (params.autoVectorize && params.isExtractPreset && hasValidVectorizeSelection(params.vectorize)) {
         formData.append('vectorize_config', buildVectorizeConfigJsonFromController(params.vectorize));

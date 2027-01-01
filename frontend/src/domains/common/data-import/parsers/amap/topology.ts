@@ -105,23 +105,17 @@ export function extractSeamEdges(
 }
 
 /**
- * 按图层精简高德要素导出属性：
- * - building 仅保留高度 `height_m`；
- * - region 仅保留分类 `region_class`；
- * - poi / road / transit 仅保留名称 `name`；
- * 其余内部拓扑与瓦片辅助键（tile/layer_tile/mainKey/subKey/_* 等）统一剥离。
+ * 精简高德要素导出属性（每层严格只保留 1 个核心属性以加快解析与避免干扰 3D 高度专题）：
+ * - `building` 仅保留 `{ height_m }`（绝不包含 BUILDING_USAGE_FIELD_KEYS）；
+ * - `poi` / `road` / `region` / `transit` 仅保留 `{ render_cls }`。
  */
 export function slimAmapProperties(properties: Record<string, any> | undefined): Record<string, any> {
     if (!properties) return {};
-    const layer = properties.layer;
-    if (layer === 'building') {
+    if (properties.layer === 'building') {
         const h = properties.height_m ?? properties.mainBuildingHeight;
         return h != null ? { height_m: h } : {};
     }
-    if (layer === 'region' || (typeof layer === 'string' && layer.startsWith('region_'))) {
-        return properties.region_class ? { region_class: properties.region_class } : {};
-    }
-    return properties.name ? { name: properties.name } : {};
+    return properties.render_cls ? { render_cls: properties.render_cls } : {};
 }
 
 /** 整数域要素一次性转 WGS-84 GeoJSON（面要素执行 RFC 7946 绕向与单次闭合，属性经 slimAmapProperties 精简）。 */
@@ -162,7 +156,7 @@ export function emitAmapGeoJsonFeature(rec: AmapIntFeature): any | null {
     };
 }
 
-/** 全局整数 `(R, N)` 规范化去重（保留首次出现）。 */
+/** 全局整数 `(R, N)` 规范化去重（精简单属性模式下点/线/面均走 O(1) Set 指纹去重）。 */
 export function dedupAmapIntFeatures(
     recs: AmapIntFeature[],
 ): { features: AmapIntFeature[]; dedup: number } {
@@ -171,13 +165,24 @@ export function dedupAmapIntFeatures(
     let dedup = 0;
     for (const rec of recs) {
         const p = rec.properties;
-        let k: string;
         if (rec.kind === 'point') {
-            k = `P|${p.layer}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${p.rti ?? ''}|${p.name ?? ''}|${rec.point[0]},${rec.point[1]}`;
+            const k = `P|${p.layer}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${p.uid ?? ''}|${rec.point[0]},${rec.point[1]}`;
+            if (seen.has(k)) {
+                dedup += 1;
+                continue;
+            }
+            seen.add(k);
+            uniq.push(rec);
         } else if (rec.kind === 'line') {
             const fwd = rec.line.map((pt) => `${pt[0]},${pt[1]}`).join(';');
             const rev = rec.line.slice().reverse().map((pt) => `${pt[0]},${pt[1]}`).join(';');
-            k = `L|${p.layer}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${p.name ?? ''}|${fwd < rev ? fwd : rev}`;
+            const k = `L|${p.layer}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${fwd < rev ? fwd : rev}`;
+            if (seen.has(k)) {
+                dedup += 1;
+                continue;
+            }
+            seen.add(k);
+            uniq.push(rec);
         } else {
             const gk = rec.polys
                 .map((poly) => canonicalPolyKey(poly, GEOM_EPS, 1))
@@ -185,14 +190,14 @@ export function dedupAmapIntFeatures(
                 .sort()
                 .join('#');
             const h = p.height_m ?? p.mainBuildingHeight ?? '';
-            k = `A|${p.layer}|${p.region_class ?? ''}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${h}|${p.bz ?? ''}|${gk}`;
+            const k = `A|${p.layer}|${p.region_class ?? ''}|${p.mainKey ?? ''}|${p.subKey ?? ''}|${h}|${p.bz ?? ''}|${gk}`;
+            if (seen.has(k)) {
+                dedup += 1;
+                continue;
+            }
+            seen.add(k);
+            uniq.push(rec);
         }
-        if (seen.has(k)) {
-            dedup += 1;
-            continue;
-        }
-        seen.add(k);
-        uniq.push(rec);
     }
     return { features: uniq, dedup };
 }
@@ -290,6 +295,9 @@ export function stitchAmapBuildings(
         for (const i of idxs) {
             const p = recs[i].properties;
             if (!props.bz && p.bz) props.bz = p.bz;
+            if (!props.name && p.name) props.name = p.name;
+            if (!props.name_en && p.name_en) props.name_en = p.name_en;
+            if (props.uid == null && p.uid != null) props.uid = p.uid;
         }
         out.push({ ...base, polys: merged, properties: props });
     }

@@ -9,8 +9,8 @@
  *   与 `tdt/pbf.ts` 同为零第三方依赖的轻量 reader。
  */
 
-/** 字段值类型：u32 变长整数 / str 字符串 / lang 多语言消息 / msg 嵌套消息 / bytes 字节 / pz zigzag 数组 / pv varint 数组 */
-export type FieldType = 'u32' | 'str' | 'lang' | 'msg' | 'bytes' | 'pz' | 'pv';
+/** 字段值类型：u32 变长整数 / str 字符串 / lang 多语言消息 / msg 嵌套消息 / bytes 字节 / pz zigzag 数组 / pv varint 数组 / skip 线级跳过 */
+export type FieldType = 'u32' | 'str' | 'lang' | 'msg' | 'bytes' | 'pz' | 'pv' | 'skip';
 
 /** 单字段解码规格（k 输出键、rep 是否数组、spec 嵌套消息 spec） */
 export interface FieldSpec {
@@ -189,6 +189,10 @@ export function decodeMsg(b: Uint8Array, spec: Spec): Record<string, any> {
                 const bb = r.bytes();
                 put(`f${f}`, isPrintable(bb) ? decodeUtf8(bb) : toHex(bb), true);
             }
+            return;
+        }
+        if (s.t === 'skip') {
+            r.skip(wt);
             return;
         }
         const k = s.k || `f${f}`;

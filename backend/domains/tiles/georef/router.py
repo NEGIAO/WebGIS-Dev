@@ -183,6 +183,7 @@ class GeorefExportRequest(BaseModel):
     bbox_crs: str = Field(default="EPSG:4326", max_length=32)
     max_edge: int = Field(default=DEFAULT_MAX_EDGE, ge=512, le=2048)
     max_zoom: Optional[int] = Field(default=None, ge=1, le=22)
+    aspect_ratio: Optional[str] = Field(default=None, max_length=16)
     basemap_name: Optional[str] = Field(default="", max_length=100)
 
 
@@ -325,25 +326,29 @@ async def estimate(
     bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat"),
     max_edge: int = Query(DEFAULT_MAX_EDGE, ge=512, le=2048),
     max_zoom: Optional[int] = Query(None, ge=1, le=22),
+    aspect_ratio: Optional[str] = Query(None, max_length=16),
+    grid_cols: int = Query(1, ge=1, le=4),
+    grid_rows: int = Query(1, ge=1, le=4),
+    overlap_ratio: float = Query(0.06, ge=0.0, le=0.2),
     _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
-    """预览自动选择的瓦片层级、输出尺寸与地面分辨率（不请求瓦片、不扣配额）。"""
+    """预览自动选择的瓦片层级、输出尺寸与地面分辨率（支持分幅规划，不请求瓦片、不扣配额）。"""
 
     try:
         if max_edge not in (512, 1024, 1536, 2048):
             raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
-        plan = await run_in_threadpool(plan_export, _parse_bbox_query(bbox), max_edge, max_zoom=max_zoom)
-        return {
-            "status": "success",
-            "zoom": plan["zoom"],
-            "tile_count": plan["tile_count"],
-            "out_w": plan["out_w"],
-            "out_h": plan["out_h"],
-            "resolution_m": plan["resolution_m"],
-            "ground_width_m": plan["width_m"],
-            "ground_height_m": plan["height_m"],
-            "clipped": True,
-        }
+        if grid_cols * grid_rows > 1:
+            from .grid_engine import plan_tiled_export
+            tp = await run_in_threadpool(plan_tiled_export, _parse_bbox_query(bbox), max_edge, grid_cols, grid_rows, overlap_ratio, max_zoom=max_zoom, aspect_ratio=aspect_ratio)
+            return {
+                "status": "success", "zoom": tp["zoom"], "tile_count": tp["tile_count"], "out_w": tp["out_w"],
+                "out_h": tp["out_h"], "resolution_m": tp["resolution_m"], "ground_width_m": tp["width_m"],
+                "ground_height_m": tp["height_m"], "clipped": True, "grid_cols": tp["grid_cols"],
+                "grid_rows": tp["grid_rows"], "sub_count": tp["sub_count"], "mosaic_w": tp["mosaic_w"],
+                "mosaic_h": tp["mosaic_h"], "overlap_ratio": tp["overlap_ratio"],
+            }
+        plan = await run_in_threadpool(plan_export, _parse_bbox_query(bbox), max_edge, max_zoom=max_zoom, aspect_ratio=aspect_ratio)
+        return {"status": "success", "zoom": plan["zoom"], "tile_count": plan["tile_count"], "out_w": plan["out_w"], "out_h": plan["out_h"], "resolution_m": plan["resolution_m"], "ground_width_m": plan["width_m"], "ground_height_m": plan["height_m"], "clipped": True}
     except HTTPException:
         raise
     except ValueError as exc:
@@ -373,7 +378,9 @@ async def export(
         # 与下载域共用 SSRF 校验：模板必须含 {z}/{x}/{y} 且目标非内网
         await _validate_tile_template_async(payload.tile_url_template)
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
-        plan = await run_in_threadpool(plan_export, bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
+        plan = await run_in_threadpool(
+            plan_export, bbox4326, payload.max_edge, max_zoom=payload.max_zoom, aspect_ratio=payload.aspect_ratio,
+        )
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
         async with _acquire_georef_slot():
             result = await export_png(

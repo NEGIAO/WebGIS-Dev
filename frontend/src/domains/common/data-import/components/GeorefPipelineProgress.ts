@@ -63,6 +63,16 @@ export class Instance {
         return snap.stages.filter((stage) => stage.status !== 'skipped');
     });
 
+    public tileGrid = computed(() => {
+        const g = this.props.pipeline.snapshot.value?.tile_grid;
+        return g && g.total > 1 ? g : null;
+    });
+
+    public tileGridStyle = computed(() => {
+        const cols = this.tileGrid.value?.cols || 2;
+        return { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
+    });
+
     public isCompleted = computed(() =>
         !this.props.pipeline.running.value
         && this.props.pipeline.snapshot.value?.state === 'completed'

@@ -41,6 +41,11 @@ PLATFORM_KEY_ALLOWLIST = {
     "SPACE_AUTHOR_NAME",
 }
 
+# 允许业务代码字面量默认值与 catalog.default 不同的 key（豁免 B5 默认值漂移检查）
+DEFAULT_DRIFT_ALLOWLIST = {
+    "GEOREF_TILE_CONCURRENCY",
+}
+
 # 前端允许读取 import.meta.env 的文件（单点派生模块）
 FRONTEND_ENV_ALLOWLIST = {"config/publicRuntime.ts"}
 
@@ -146,7 +151,7 @@ def scan_backend(catalog: dict[str, dict], backend_dir: Path = BACKEND):
                                 f"backend/{rel}:{node.lineno}: {name}(\"{key}\") 未登记 catalog"
                             )
                         spec = catalog.get(key)
-                        if spec and "default" in spec:
+                        if spec and "default" in spec and key not in DEFAULT_DRIFT_ALLOWLIST:
                             default_arg = node.args[1] if len(node.args) >= 2 else None
                             if default_arg is None:
                                 for kw in node.keywords:

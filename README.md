@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.65）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.66）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -201,9 +201,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.66** | 2027-01-01 | 大范围分幅并行 AI 影像重建（最多 4×4 分幅、`GEOREF_TILE_CONCURRENCY` 并发、仅补跑失败幅）、高德 MVT 底图与矢量解析、精确像素画幅比例对齐，并经暂存区审查修复：底图 URL 编号上界同步（307）、分幅并发默认值统一（9，范围 1–16）、分幅清单画布尺寸上限校验（防内存放大）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.65** | 2026-12-31 | AI 影像重建通用生图 API 与一键全流程异步流水线（含 40min 断点续跑）、Agent Skill 对话式重建与快捷入口、GeoTIFF 无损 `.tif` 导出闭环、全链路超时加倍对齐、统一遮罩弹层 `overlayDialog` 重构与四路代码审查集中修复：后端新增 `ai_generate_{config,engine,router}.py`（兼容 `openai_edits`/`openai_chat`/`openai_generations`/`gemini`/`generic_multipart`，支持平台/自定义双通道隔离、免登录游客额度计费与管理员配置）与 `pipeline_{checkpoint,engine,router}.py`（`prepare→generate→restore→vectorize` 异步调度、40min 用户隔离磁盘检查点零凭证落盘、逐段续跑零重复扣费），默认超时与暂存 TTL 整体 ×2（`GEOREF_AI_GENERATE_TIMEOUT_SECONDS=360`、`AGENT_TIMEOUT_SECONDS=90`、`STAGED_TTL_SECONDS=2400`）；前端新增 `GeorefOneClickWorkbench`/`GeorefPipelineProgress`/`GeorefAiGenerateWorkbench` 双模式三步引导 UI、`georefSkill`/`georefSkillExecutor` Agent Skill（`inspect`/`run`/`resume`/`export_layer_tif`）与 `rasterExportService`/`cesiumRasterExport` 2D/3D 无损 `.tif` 导出，统一弹窗收敛至 `overlayDialog.ts` + `GlobalLoading`；精简 `ShareData` 移除 `HENU_暗黑风格.tif` 并修正 `building7.png` 为真 PNG；四路审查修复 Gemini `model` 路径注入、`platform` 模式越权覆盖与 `custom→platform` 继承、`allow_loopback` 下载端 SSRF 放大、平台额度并发 TOCTOU（原子预扣+全路径退费）、`resume_pipeline` 孤儿占坑与并发槽位 TOCTOU、轮询整文件读阻塞（新增 `has_staged_raster`）、解码前尺寸校验与 `32MB` 强制、`clone_checkpoint_for_resume` 清理后续阶段、`agent_chat` 超时钳制残留、取消在途 `/start`/`/resume` 与 Agent 中止主动取消后端任务、`useChatOrchestrator` 响应式代理更新、3D `getViewportExtent()` 守卫、Mode 1 矢量化配置残留、`PresenceVerificationModal` 顶替误取消、`GlobalLoading` 焦点陷阱/滚动锁/无障碍/`aria-live` 及全部 UI 约定门禁回退（原生 `<select>` 0、内联 `<svg>` 12、hex 168<169）、`extrudedBuildingBatch` 高度渐变覆盖分类设色、`tilesetMaterial` float32 抖动与零法线 `NaN` 守卫、`tilesetTerrainConform` 剔除标志恢复等，补齐回归测试并全绿通过 `871` 后端 / `1525` 前端用例及 8 项仓内门禁。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.64** | 2026-12-30 | Cesium 四层渲染金字塔、合批建筑群逐栋真地形贴地与交互/分类设色、3D Tiles 逐顶点贴地 3.0 精修、后端 3D Tiles 1.1 四叉树切片引擎、高基数唯一值、URL `ut` 生命周期修复与四路审查收口：新增 `vectorRenderPipeline.ts` / `VectorPrimitiveBatch` / `ExtrudedBuildingBatch`（单 `Primitive` + GPU 拉伸、`CullFace.BACK`、微 AO 与 `fwidth` 韵律线、3D 射线单栋拾取高亮、自动用途/高度分类设色与 `buildingBatchTerrain.ts` 平原/丘陵逐栋真地形贴地 + 裙边）及通视射线 `PolylineCollection`；后端新增 `baimo_tiles_engine.py`（`POST /api/georef/baimo-tiles`）与离线 `Scripts/geojson_to_3dtiles.py`；3D Tiles 贴地 3.0 升级紧包络各向异性 ENU 网格、基线/残差拆分、视野局域高密子网格与受限外联 BFS 展开；同步更新全套 Cesium 贴地架构与方案文档；四路审查修复后端事件循环阻塞与信号量外解析、`MAX_TOTAL_VERTICES` 防护、`RecursionError` 400、地球曲率 `base_u`、跨日期变更线展开、`ZIP_STORED` 流式写 `.glb`、sRGB→linear 色彩与 CLI 安全守卫，以及前端 `resolveSubTilesetUrl` 同源防环与超时、`fillHoles` 边缘无偏填洞与有效样本中位数、`MAX_CONFORM_SPAN` 真实生效、贴合采样分片、外部 Tileset shader 销毁、批句柄升格重绑、`vectorPrimitiveBatch` 30% 阈值/零有效保 Z/`terrainFitted` 状态与高亮一致性、`buildingBatchPicking` 斜视补角、拆分 `vectorBatchHelpers.ts`/`cesiumEntitySnapshot.ts`（`CheckArchGuardrails` 全绿）、`guestIdentity` 登录态保护、`//`/`/\` 开放重定向与 `#hash` 保留、高基数唯一值性能保护、`Escape` 捕获拦截与 `cesiumLabelLayout` 空椭球体守卫。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.63** | 2026-12-29 | 全站游客功能解禁 + 全栈 5 阶段性能/加载/渲染/后端深度优化 + 暂存区四路审查集中修复：开放游客保存 AI 配置/模型偏好/用户偏好/头像/昵称及 `X-Guest-Token` 退出（`require_account` 精确收敛至 6 个纯凭据端点）；Phase 1–5 全部 28 子项收口（消除 `/home` 3s 硬等与 15s 错误挂起、Token SWR 缓存、去重 `auth/me`/`ip-locate`/并发 GPS、折叠态免挂载 `SidePanel`、`useAppVersionCheck`/`TurnstileWidget` 脱离 `axios`；开启 Cesium 按需渲染与租约、`hudVisible` 拾取门控、隐藏态停表、并发 `bootCesium` 与单次落位切换、`shallowRef` 图层库与 1.146 切图器；`index-*.css` −51.6%、`HomeView`/`CesiumContainer`/`RegisterView` 大幅瘦身且 5/5 包预算 `TIGHTEN`；OL/Cesium 惰性序列化与属性表、`O(1)` 懒建底图、rAF 节流/分帧编译与去 `deep` watch；Nginx `gzip_proxied any` + `upstream keepalive` + SSE 分流、热路径 `ETag`/`304`/CORS `max_age=86400`、0 人在线零空转 fsync 与 `token_sig` 索引、非阻塞 IP-Geo/Gravatar/Supabase、重库懒导入 + `sqlite3` `download_task` + 轻量 `asyncio` 调度使冷启动 `import app` 1,096.9→608.8 ms、纯 ASGI 中间件与 30s 瓦片 host 预检缓存）；四路审查修复跨游客 `lastrowid` 劫持、`/models` singleflight 取消挂起、`online_mirror` 游客昵称与心跳刷新、闭连接自愈、调度器生命周期与同日双触发、`_dt_to_sql` 定宽与 `BEGIN IMMEDIATE`、`chunked` 413 与上标数字校验、2D→3D 直传 GeoJSON、原地 `splice` 底图缓存失效、`features: null` 计算几何与字段能力、`layerList` 响应式、瓦片网格点击优先级、默认底图竞态、登录前偏好标记误消费、斜视 URL 保留、`waitForAgentMapViewReady`、CZML 租约同步、指南针小角度同步、地面大气渐隐、`symbolsEqual` 与分帧 `sourceStyles` 提交等。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -271,6 +271,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.65 · 开发中 · 最后更新 2026-12-31</sub>
+<sub>V3.7.66 · 开发中 · 最后更新 2027-01-01</sub>
 
 </div>

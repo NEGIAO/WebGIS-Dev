@@ -22,6 +22,12 @@ import {
     GEOREF_QUALITY_TIER_DEFS,
     GEOREF_RATIO_PREVIEW_BOXES,
 } from '../utils/georefPromptBuilder';
+import {
+    GEOREF_BLEND_MODE_DEFS,
+    GEOREF_GRID_PRESETS,
+    GEOREF_OVERLAP_PRESETS,
+    getGridPresetId,
+} from '../utils/georefGridUtils';
 import type { GeorefAiGenerateController } from '../composables/useGeorefAiGenerate';
 import type { GeorefExportController } from '../composables/useGeorefExport';
 import type { GeorefPipelineController } from '../composables/useGeorefPipeline';
@@ -61,6 +67,9 @@ export class Instance {
     public t!: (key: string, params?: Record<string, any>) => string;
     public readonly extractPresets = ONE_CLICK_PROMPT_PRESETS.filter((p) => isAutoVectorizePromptPreset(p.id));
     public readonly enhancePresets = ONE_CLICK_PROMPT_PRESETS.filter((p) => !isAutoVectorizePromptPreset(p.id));
+    public readonly gridPresets = GEOREF_GRID_PRESETS;
+    public readonly overlapPresets = GEOREF_OVERLAP_PRESETS;
+    public readonly blendModes = GEOREF_BLEND_MODE_DEFS;
 
     constructor(private props: GeorefOneClickWorkbenchProps, ctx: SetupContext<EmitsType>) {
         this.emit = ctx.emit;
@@ -110,6 +119,22 @@ export class Instance {
     );
 
     public isPlatformReady = computed(() => this.props.aiGenerate.platformConfig.value.is_configured);
+    public activeGridPresetId = computed(() =>
+        getGridPresetId(this.props.exportState?.gridCols?.value ?? 1, this.props.exportState?.gridRows?.value ?? 1),
+    );
+    public gridQuotaSummary = computed(() => {
+        const es = this.props.exportState;
+        if (!es || !es.isTiled?.value) return '';
+        const count = es.subCount?.value ?? 1;
+        const unitCost = this.props.aiGenerate.platformConfig.value.quota_cost ?? 10;
+        const est = es.estimate?.value;
+        const sizePart = est?.mosaic_w && est?.mosaic_h
+            ? `${est.out_w}×${est.out_h} → ${est.mosaic_w}×${est.mosaic_h}`
+            : `${es.gridCols?.value ?? 1}×${es.gridRows?.value ?? 1}`;
+        return this.props.pipeline.engineMode.value === 'platform'
+            ? this.t('georef.gridQuotaSummary', { size: sizePart, count, total: count * unitCost, unit: unitCost })
+            : this.t('georef.gridSizeSummary', { size: sizePart, count });
+    });
     public customUrlMissing = computed(() => !this.props.aiGenerate.apiUrl.value.trim());
     public customTokenMissing = computed(() => !this.props.aiGenerate.apiToken.value.trim());
 

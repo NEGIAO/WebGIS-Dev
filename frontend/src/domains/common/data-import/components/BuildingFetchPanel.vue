@@ -171,7 +171,6 @@
             <div class="bf-zoom-row">
                 <span class="bf-row-label">{{ t('shell.buildings.zoom') }}</span>
                 <div
-                    v-if="!isAmap"
                     class="panel-tabs bf-zoom-tabs"
                     role="group"
                     :aria-label="t('shell.buildings.zoom')"
@@ -189,10 +188,6 @@
                         z{{ z }}
                     </button>
                 </div>
-                <span
-                    v-else
-                    class="bf-zoom-fixed"
-                >z14（{{ t('shell.buildings.zoomFixed') }}）</span>
             </div>
         </section>
 

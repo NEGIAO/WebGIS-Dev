@@ -11,11 +11,13 @@ import {
 } from '../../src/domains/common/data-import/parsers/amap/coords';
 import {
     auditAmapPolygons,
+    dedupAmapIntFeatures,
     dedupAmapRegionLod,
     dedupNearAmapBuildings,
     stitchAmapBuildings,
     stitchAmapRegions,
 } from '../../src/domains/common/data-import/parsers/amap/topology';
+import { BUILDING_USAGE_FIELD_KEYS } from '../../src/domains/cesium/composables/dataImport/buildingBatchStyling';
 import { clipFeaturesToBbox } from '../../src/domains/common/data-import/useAmapBuildingFetch';
 import {
     WGS_AREA_EPS,
@@ -333,7 +335,7 @@ describe('Amap vector coordinate math', () => {
 });
 
 describe('Amap vector tile decoding', () => {
-    it('decodes all five layers and emits WGS-84 features with a single key attribute per layer', async () => {
+    it('decodes all five layers with strictly one key attribute per layer (height_m or render_cls)', async () => {
         const buf = buildTile([
             { type: 0, data: poiData() },
             { type: 1, data: roadData() },
@@ -347,16 +349,17 @@ describe('Amap vector tile decoding', () => {
         expect(parsed.y).toBe(TY);
         expect(parsed.layers.map((l) => l.name)).toEqual(['poi', 'road', 'region', 'building', 'transit']);
 
-        // POI：点坐标纠偏，导出仅保留 name
+        // POI：点坐标纠偏 + 仅保留 render_cls
         const poi = layerFeatures(parsed, 'poi');
         expect(poi).toHaveLength(1);
         const expectedPoint = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1983, 948, RES));
         expect(poi[0].geometry.type).toBe('Point');
         expect(poi[0].geometry.coordinates[0]).toBeCloseTo(expectedPoint[0], 9);
         expect(poi[0].geometry.coordinates[1]).toBeCloseTo(expectedPoint[1], 9);
-        expect(poi[0].properties).toEqual({ name: '测试公交站' });
+        expect(Object.keys(poi[0].properties)).toEqual(['render_cls']);
+        expect(poi[0].properties).toEqual({ render_cls: '公交站点' });
 
-        // 道路：线差分解码，导出仅保留 name
+        // 道路：线差分解码 + 仅保留 render_cls
         const road = layerFeatures(parsed, 'road');
         expect(road).toHaveLength(1);
         expect(road[0].geometry.type).toBe('LineString');
@@ -364,36 +367,129 @@ describe('Amap vector tile decoding', () => {
         const roadEnd = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1985, 952, RES));
         expect(road[0].geometry.coordinates[2][0]).toBeCloseTo(roadEnd[0], 9);
         expect(road[0].geometry.coordinates[2][1]).toBeCloseTo(roadEnd[1], 9);
-        expect(road[0].properties).toEqual({ name: '测试路' });
+        expect(Object.keys(road[0].properties)).toEqual(['render_cls']);
+        expect(road[0].properties).toEqual({ render_cls: '巷道/内部道路' });
 
-        // region：按官方填色分 water / line，导出仅保留 region_class；region_<class> 过滤可用
+        // region：按官方填色分 water / line，仅保留 render_cls
         const region = layerFeatures(parsed, 'region');
         expect(region).toHaveLength(2);
         const regionPoly = region.find((f) => f.geometry.type === 'Polygon');
         const regionLine = region.find((f) => f.geometry.type === 'LineString');
-        expect(regionPoly?.properties).toEqual({ region_class: 'water' });
+        expect(Object.keys(regionPoly?.properties || {})).toEqual(['render_cls']);
+        expect(regionPoly?.properties).toEqual({ render_cls: '水面' });
         expect(regionPoly?.geometry.coordinates[0]).toHaveLength(5);
         expect(regionPoly?.geometry.coordinates[0][0]).toEqual(
             regionPoly?.geometry.coordinates[0][4],
         );
-        expect(regionLine?.properties).toEqual({ region_class: 'line' });
+        expect(Object.keys(regionLine?.properties || {})).toEqual(['render_cls']);
+        expect(regionLine?.properties).toEqual({ render_cls: '场地/设施线' });
         expect(layerFeatures(parsed, 'region_water')).toHaveLength(1);
         expect(layerFeatures(parsed, 'region_line')).toHaveLength(1);
         expect(layerFeatures(parsed, 'region_green')).toHaveLength(0);
 
-        // 建筑：导出仅保留 height_m
+        // 建筑：仅保留 height_m，绝不包含 BUILDING_USAGE_FIELD_KEYS
         const building = layerFeatures(parsed, 'building');
         expect(building).toHaveLength(1);
         expect(building[0].geometry.type).toBe('Polygon');
         expect(building[0].geometry.coordinates[0]).toHaveLength(5);
+        expect(Object.keys(building[0].properties)).toEqual(['height_m']);
         expect(building[0].properties).toEqual({ height_m: 45 });
+        for (const blocked of BUILDING_USAGE_FIELD_KEYS) {
+            expect(building[0].properties[blocked]).toBeUndefined();
+        }
 
-        // transit：点/线/面三容器混合，导出仅保留 name（无名称要素为 {}）
+        // transit：点/线/面三容器混合，仅保留 render_cls
         const transit = layerFeatures(parsed, 'transit');
         expect(transit.map((f) => f.geometry.type)).toEqual(['LineString', 'Point', 'Polygon']);
-        expect(transit[0].properties).toEqual({ name: '地铁1号线' });
-        expect(transit[1].properties).toEqual({ name: '测试站' });
-        expect(transit[2].properties).toEqual({});
+        expect(transit[0].properties).toEqual({ render_cls: '轨道交通线' });
+        expect(transit[1].properties).toEqual({ render_cls: '公交站点' });
+        expect(transit[2].properties).toEqual({ render_cls: '轨道交通场站' });
+    });
+
+    it('classifies region land-use parcels distinctly and resolves POI render_cls via iconClass', async () => {
+        const makePolyGroup = (mk: number, sk: number, drawOrder = 20) => {
+            const pts: Array<[number, number]> = [[100, 100], [100, 110], [110, 110], [110, 100], [100, 100]];
+            const pf = [
+                ...fVarint(1, 12),
+                ...fVarint(2, 18),
+                ...fVarint(4, drawOrder),
+                ...fBytes(6, fPackedZig(1, pathStream(pts))),
+            ];
+            return fBytes(1, [...fVarint(1, mk), ...fVarint(2, sk), ...fVarint(3, RES), ...fBytes(4, pf)]);
+        };
+        const regionPayload = [
+            ...makePolyGroup(30002, 11),
+            ...makePolyGroup(30002, 8),
+            ...makePolyGroup(30002, 3),
+            ...makePolyGroup(30002, 4),
+        ];
+        const poiSchool = [
+            ...fVarint(1, 12024),
+            ...fVarint(2, 569),
+            ...fVarint(3, RES),
+            ...fBytes(4, [
+                ...fVarint(1, 10),
+                ...fVarint(2, 18),
+                ...fBytes(4, [...fPackedVarint(4, [1983, 948])]),
+            ]),
+        ];
+        const buf = buildTile([
+            { type: 0, data: fBytes(1, poiSchool) },
+            { type: 2, data: regionPayload },
+        ]);
+        const parsed = await parseAmapTile(buf);
+        const parcels = layerFeatures(parsed, 'region_parcel').map((f) => f.properties.render_cls);
+        expect(parcels).toEqual([
+            '商业/综合体地块',
+            '医疗/卫生地块',
+            '科教/公共机构地块',
+            '常规街区地块',
+        ]);
+        const pois = layerFeatures(parsed, 'poi');
+        expect(pois[0].properties).toEqual({ render_cls: '学校/教育' });
+    });
+
+    it('skips both named and unnamed 20014|2 river and 20040|* mountain label splines', async () => {
+        const namedLine = [
+            ...fBytes(1, lang('黄河')),
+            ...fPackedZig(3, pathStream([[100, 100], [120, 100]])),
+        ];
+        const unnamedLine = [
+            ...fPackedZig(3, pathStream([[150, 150], [170, 150]])),
+        ];
+        const riverGroup = [
+            ...fVarint(1, 20014),
+            ...fVarint(2, 2),
+            ...fVarint(3, 13),
+            ...fBytes(4, [...fBytes(4, namedLine), ...fBytes(4, unnamedLine)]),
+        ];
+        const mountainGroup = [
+            ...fVarint(1, 20040),
+            ...fVarint(2, 1),
+            ...fVarint(3, 13),
+            ...fBytes(4, [...fBytes(4, namedLine)]),
+        ];
+        const buf = buildTile([{ type: 2, data: [...fBytes(2, riverGroup), ...fBytes(2, mountainGroup)] }]);
+        const parsed = await parseAmapTile(buf);
+        expect(layerFeatures(parsed, 'region_line')).toEqual([]);
+    });
+
+    it('dedupes identical lines fast using Set without mutating properties', () => {
+        const merged = dedupAmapIntFeatures([
+            {
+                kind: 'line',
+                line: [[0, 0], [10, 0]],
+                properties: { layer: 'road', mainKey: 20001, subKey: 1, render_cls: '高速路' },
+            },
+            {
+                kind: 'line',
+                line: [[10, 0], [0, 0]],
+                properties: { layer: 'road', mainKey: 20001, subKey: 1, render_cls: '高速路' },
+            },
+        ]);
+        expect(merged.dedup).toBe(1);
+        expect(merged.features).toHaveLength(1);
+        expect(merged.features[0].properties.render_cls).toBe('高速路');
     });
 
     it('decodes gzip-compressed tile frames', async () => {
@@ -521,7 +617,10 @@ describe('Amap layer selection and dedupe', () => {
         expect(normalizeAmapLayerSelection(['bad'])).toEqual([...ALL_AMAP_VECTOR_LAYERS]);
         expect(amapVariantsForLayers(['poi'])).toEqual([2]);
         expect(amapVariantsForLayers(['building'])).toEqual([1]);
+        expect(amapVariantsForLayers(['region'])).toEqual([1]);
+        expect(amapVariantsForLayers(['road'])).toEqual([1]);
         expect(amapVariantsForLayers(['transit'])).toEqual([1]);
+        expect(amapVariantsForLayers(['poi', 'road'])).toEqual([2, 1]);
         expect(amapVariantsForLayers(['poi', 'building'])).toEqual([2, 1]);
         expect(amapVectorLayerOptions().map((o) => o.value)).toEqual([
             'all',

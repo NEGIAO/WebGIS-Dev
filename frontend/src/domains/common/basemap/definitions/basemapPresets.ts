@@ -651,10 +651,10 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
         label: '高德简洁有路(512 WGS)',
         stack: ['vector_amap_clean_roads_wgs'],
     },
-    { id: 'label_tuxin_wgs_preset', label: '图新注记(WGS)', stack: ['label_tuxin'] },
-    { id: 'vector_tuxin_wgs_preset', label: '图新矢量(WGS)', stack: ['vector_tuxin'] },
-    { id: 'imagery_tuxin_wgs_preset', label: '图新影像(WGS)', stack: ['imagery_tuxin'] },
-    { id: 'vector_geoq_hydro_wgs_preset', label: 'GeoQ水(WGS)', stack: ['vector_geoq_hydro_wgs'] },
+    { id: 'label_tuxin_wgs_preset', label: '图新注记', stack: ['label_tuxin'] },
+    { id: 'vector_tuxin_wgs_preset', label: '图新矢量', stack: ['vector_tuxin'] },
+    { id: 'imagery_tuxin_wgs_preset', label: '图新影像', stack: ['imagery_tuxin'] },
+    { id: 'vector_geoq_hydro_wgs_preset', label: 'GeoQ水系', stack: ['vector_geoq_hydro_wgs'] },
     {
         id: 'imagery_google_standard_wgs_preset',
         label: 'Google标准电子(WGS)',
@@ -869,6 +869,74 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
         id: 'vector_amap_old_style7_wgs_preset',
         label: '高德旧版电子(WGS代理)',
         stack: ['vector_amap_old_style7_wgs'],
+    },
+
+    // 2027-01-01 新增：高德 MVT 2D 矢量瓦片。
+    // 只允许追加到末尾——插入中间会使后续预设的 URL l 编号整体漂移，历史分享链接失效。
+    {
+        id: 'vector_amap_mvt_2d_preset',
+        label: '高德MVT',
+        stack: ['vector_amap_mvt_2d'],
+    },
+    {
+        id: 'vector_amap_mvt_normal_preset',
+        label: '高德MVT(标准3D)',
+        stack: ['vector_amap_mvt_normal'],
+    },
+    {
+        id: 'vector_amap_mvt_whitesmoke_preset',
+        label: '高德MVT(远山黛)',
+        stack: ['vector_amap_mvt_whitesmoke'],
+    },
+    {
+        id: 'vector_amap_mvt_light_preset',
+        label: '高德MVT(月光银)',
+        stack: ['vector_amap_mvt_light'],
+    },
+    {
+        id: 'vector_amap_mvt_fresh_preset',
+        label: '高德MVT(草色青)',
+        stack: ['vector_amap_mvt_fresh'],
+    },
+    {
+        id: 'vector_amap_mvt_google_preset',
+        label: '高德MVT(谷歌清新)',
+        stack: ['vector_amap_mvt_google'],
+    },
+    {
+        id: 'vector_amap_mvt_dark_preset',
+        label: '高德MVT(幻影黑)',
+        stack: ['vector_amap_mvt_dark'],
+    },
+    {
+        id: 'vector_amap_mvt_grey_preset',
+        label: '高德MVT(雅士灰)',
+        stack: ['vector_amap_mvt_grey'],
+    },
+    {
+        id: 'vector_amap_mvt_blue_preset',
+        label: '高德MVT(靛青蓝)',
+        stack: ['vector_amap_mvt_blue'],
+    },
+    {
+        id: 'vector_amap_mvt_darkblue_preset',
+        label: '高德MVT(极夜蓝)',
+        stack: ['vector_amap_mvt_darkblue'],
+    },
+    {
+        id: 'vector_amap_mvt_macaron_preset',
+        label: '高德MVT(马卡龙)',
+        stack: ['vector_amap_mvt_macaron'],
+    },
+    {
+        id: 'vector_amap_mvt_wine_preset',
+        label: '高德MVT(酱籽)',
+        stack: ['vector_amap_mvt_wine'],
+    },
+    {
+        id: 'vector_amap_mvt_graffiti_preset',
+        label: '高德MVT(涂鸦)',
+        stack: ['vector_amap_mvt_graffiti'],
     },
 ];
 

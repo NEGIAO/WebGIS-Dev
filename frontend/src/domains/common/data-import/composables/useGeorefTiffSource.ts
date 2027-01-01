@@ -12,6 +12,8 @@ import {
     type GeorefMetadata,
     type GeorefRestoreProgress,
 } from '@/api/georef';
+import { apiGeorefFromGeoTiffGrid, type GeorefGridManifest } from '@/api/georefGrid';
+import { extractGridManifestFromZip } from '@common/data-import/utils/georefGridUtils';
 import {
     base64ToBlob,
     createGeorefExportZip,
@@ -45,6 +47,10 @@ export interface LocalTifExtractedSummary {
 
 export interface GeorefTiffSourceDeps {
     outputBase: ComputedRef<string>;
+    gridCols?: Ref<number>;
+    gridRows?: Ref<number>;
+    overlapRatio?: Ref<number>;
+    onGridExported?: (zipFile: File, manifest: GeorefGridManifest) => void;
     isUnmounted: () => boolean;
     message: ReturnType<typeof useMessage>;
     t: (key: string, params?: Record<string, any>) => string;
@@ -197,18 +203,43 @@ export function useGeorefTiffSource(deps: GeorefTiffSourceDeps) {
             deps.message.error(err);
             return;
         }
-        const includePng = localTifExportMode.value !== 'jsonOnly';
-        const formData = new FormData();
-        formData.append('image', file, file.name);
-        formData.append('include_png', includePng ? 'true' : 'false');
-        formData.append('max_edge', String(includePng ? localTifMaxEdge.value : 0));
-
+        const gc = deps.gridCols?.value ?? 1;
+        const gr = deps.gridRows?.value ?? 1;
+        const isTiled = gc * gr > 1;
         extractingLocalTif.value = true;
         localTifError.value = '';
         localTifProgressText.value = deps.t('georef.extractingLocalTif');
-        const owner = 'georef-from-tif';
+        const owner = isTiled ? 'georef-from-tif-grid' : 'georef-from-tif';
         let activeSignal: AbortSignal | null = null;
         try {
+            if (isTiled) {
+                const gForm = new FormData();
+                gForm.append('image', file, file.name);
+                gForm.append('grid_cols', String(gc));
+                gForm.append('grid_rows', String(gr));
+                gForm.append('max_edge', String(localTifMaxEdge.value || 2048));
+                gForm.append('overlap_ratio', String(deps.overlapRatio?.value ?? 0.06));
+                if (deps.outputBase.value) gForm.append('output_name', deps.outputBase.value);
+                const resp = await withImportMask(
+                    localTifProgressText.value,
+                    (signal) => { activeSignal = signal; return apiGeorefFromGeoTiffGrid(gForm, reportProgress(owner, file.size), signal); },
+                    { owner, progress: 0, progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' } },
+                );
+                if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
+                const zipName = `${deps.outputBase.value || safeFileName(file.name.replace(/\.[^.]+$/, ''))}_grid_${gc}x${gr}.zip`;
+                triggerBrowserDownload(resp.data, zipName);
+                const manifest = await extractGridManifestFromZip(resp.data);
+                if (manifest && deps.onGridExported) {
+                    deps.onGridExported(new File([resp.data], zipName, { type: 'application/zip' }), manifest);
+                }
+                deps.message.success(deps.t('georef.gridExportSuccess', { count: gc * gr }));
+                return;
+            }
+            const includePng = localTifExportMode.value !== 'jsonOnly';
+            const formData = new FormData();
+            formData.append('image', file, file.name);
+            formData.append('include_png', includePng ? 'true' : 'false');
+            formData.append('max_edge', String(includePng ? localTifMaxEdge.value : 0));
             const result = await withImportMask(
                 localTifProgressText.value,
                 (signal) => {

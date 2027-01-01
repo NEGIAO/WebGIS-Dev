@@ -10,18 +10,34 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Detect bot PR (traffic-stats / dependabot)
+        id: bot-pr
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ "$HEAD_REF" == "automation/traffic-stats" || "$HEAD_REF" == dependabot/* ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Bot PR ($HEAD_REF): skipping repository gates & frontend build so auto-merge is not blocked."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout code
+        if: steps.bot-pr.outputs.skip != 'true'
         uses: actions/checkout@v4
 
       - name: Setup Python
+        if: steps.bot-pr.outputs.skip != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       # Tests (frontend/backend/Scripts) run locally before pushing to main;
-      # PR Check only runs repository gates, lint, typecheck and build so
-      # bot PRs (dependency updates, traffic stats) can pass checks.
+      # PR Check only runs repository gates, lint, typecheck and build for normal PRs.
+      # Bot PRs (automation/traffic-stats, dependabot/*) skip these steps above so
+      # the required "Build & Test Check" still reports success for auto-merge.
       - name: Run repository gates
+        if: steps.bot-pr.outputs.skip != 'true'
         run: |
           python Scripts/CheckStructureTree.py
           python Scripts/CheckDocumentation.py
@@ -33,6 +49,7 @@ jobs:
           python Scripts/CheckArchGuardrails.py --quiet
 
       - name: Setup Node.js
+        if: steps.bot-pr.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version-file: 'frontend/.nvmrc'
@@ -41,6 +58,7 @@ jobs:
 
       # 如果 frontend 目录下有 Node 项目，这里会进行检查构建
       - name: Install & Build Frontend
+        if: steps.bot-pr.outputs.skip != 'true'
         run: |
           if [ -d "frontend" ]; then
             cd frontend

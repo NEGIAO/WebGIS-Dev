@@ -73,7 +73,7 @@ export default {
             sourceTianditu: 'Tianditu',
             sectionSource: 'Data source',
             sourceDescTencent: 'Tencent Maps (Tencent Location Service) · building level (CE): no extra credential required; z16–18 small tiles with finer extent fitting.',
-            sourceDescAmap: 'Amap (AutoNavi Open Platform) · full parse: uses admin credential; fixed z14 large tiles; any of 5 layers (poi/road/region/building/transit, building by default); automatic GCJ-02→WGS-84 correction and exact clipping to the selection.',
+            sourceDescAmap: 'Amap (AutoNavi Open Platform) · lean fast parse: uses admin credential; supports z12 / z14 (z14 includes buildings and all 5 layers; z12 includes roads/regions/POIs/transit); keeps only 1 key attribute per layer (height_m for buildings, render_cls for others), filters label-only black lines, and clips in WGS-84.',
             sourceDescTianditu: 'Tianditu (National Platform for Common Geospatial Information Services) · full parse: uses admin L2 credential; z15–18; any of 12 layers (CE buildings by default). Start with a small extent.',
             vectorLayers: 'Vector layers (multi-select; CE buildings by default)',
             vectorLayersAll: 'Select all / none',

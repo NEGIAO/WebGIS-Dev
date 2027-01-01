@@ -7,4 +7,4 @@
  * 与单测共同校验，禁止手工偏离。
  */
 export const DEFAULT_BASEMAP_URL_LAYER_NUMBER = 29;
-export const MAX_URL_LAYER_NUMBER = 294;
+export const MAX_URL_LAYER_NUMBER = 307;

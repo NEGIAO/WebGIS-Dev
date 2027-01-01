@@ -11,7 +11,7 @@ import CesiumExtentPicker from '@common/components/CesiumExtentPicker.vue';
 import { confirm } from '@common/ui/confirm';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
-import { AMAP_DEFAULT_ZOOM, estimateAmapTiles, useAmapBuildingFetch } from '../useAmapBuildingFetch';
+import { AMAP_DEFAULT_ZOOM, AMAP_ZOOM_OPTIONS, estimateAmapTiles, useAmapBuildingFetch } from '../useAmapBuildingFetch';
 import {
 	estimateTdtVectorTiles,
 	TDT_DEFAULT_ZOOM,
@@ -177,7 +177,9 @@ export class Instance {
 		},
 	});
 
-	public zoomOptions = computed(() => (this.isTianditu.value ? TDT_ZOOM_OPTIONS : TXB_ZOOM_OPTIONS));
+	public zoomOptions = computed(() =>
+		this.isAmap.value ? AMAP_ZOOM_OPTIONS : this.isTianditu.value ? TDT_ZOOM_OPTIONS : TXB_ZOOM_OPTIONS
+	);
 	public engineLabel = computed(() => (this.props.activeEngine === 'cesium' ? '3D' : '2D'));
 
 	/** 抓取量估算（输入合法时显示，防手滑拉全城；按源走各自瓦片格网） */

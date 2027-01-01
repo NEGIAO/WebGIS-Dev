@@ -26,11 +26,12 @@ import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 /** 高德 pbf 接口基址（浏览器直连，与既有建筑抓取一致） */
 const JSAPI_BASE = 'https://jsapi.amap.com';
+const VALID_AMAP_ZOOMS = new Set([3, 6, 8, 10, 12, 14]);
 
 export interface FetchAmapVectorOptions {
     /** 抓取范围 [minLng, minLat, maxLng, maxLat]（WGS-84） */
     bbox: [number, number, number, number];
-    /** 数据级别（实测仅 12/14 有数据；14 含全部五层，12 无 poi/building），默认 14 */
+    /** 数据级别（有效供数级别 3/6/8/10/12/14；14 含建筑与全量五层），默认 14 */
     zoom?: number;
     /** 高德 key（必填） */
     key: string;
@@ -169,6 +170,9 @@ export async function fetchAmapVectorLayers({
     if (!Array.isArray(bbox) || bbox.length !== 4 || bbox.some((v) => !Number.isFinite(v))) {
         throw new Error('bbox 必须为 [minLng, minLat, maxLng, maxLat] 的有限数值');
     }
+    if (!VALID_AMAP_ZOOMS.has(zoom)) {
+        throw new Error(`zoom 仅支持 3 / 6 / 8 / 10 / 12 / 14（收到 ${zoom}）`);
+    }
     const wanted = normalizeAmapLayerSelection(layers);
     const variants = amapVariantsForLayers(wanted);
     const [minLng, minLat, maxLng, maxLat] = bbox;
@@ -258,9 +262,29 @@ export async function fetchAmapVectorLayers({
                     const m = /\/pbf\/\d+\/(\d+)_(\d+)_(\d+)/.exec(u);
                     const tag = m ? `${m[3]}_${m[1]}_${m[2]}` : `z${zoom}_?`;
                     try {
-                        const r = await fetch(u, { signal });
-                        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                        const arr = new Uint8Array(await r.arrayBuffer());
+                        let arr: Uint8Array | null = null;
+                        let lastErr: unknown = null;
+                        for (let attempt = 0; attempt < 3; attempt += 1) {
+                            throwIfAborted(signal);
+                            try {
+                                const r = await fetch(u, { signal });
+                                if (!r.ok) {
+                                    lastErr = new Error(`HTTP ${r.status}`);
+                                    if ((r.status >= 500 || r.status === 429) && attempt < 2) {
+                                        await sleep(250 * (attempt + 1), signal);
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                arr = new Uint8Array(await r.arrayBuffer());
+                                break;
+                            } catch (e: unknown) {
+                                if (signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
+                                lastErr = e;
+                                if (attempt < 2) await sleep(250 * (attempt + 1), signal);
+                            }
+                        }
+                        if (!arr) throw lastErr || new Error('tile fetch failed');
                         if (arr.length < 100) {
                             failures.push({ tag, variant, reason: 'empty-shell' });
                         } else {

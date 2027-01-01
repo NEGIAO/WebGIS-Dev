@@ -26,32 +26,32 @@ export const AMAP_VECTOR_LAYER_META: Record<string, AmapVectorLayerMeta> = {
     poi: {
         label: 'POI 兴趣点',
         geom: 'point',
-        keys: ['name'],
-        desc: '兴趣点/单位点位（需 type=2 变体）；导出仅保留 name',
+        keys: ['render_cls'],
+        desc: '兴趣点/单位点位（type=2 变体）；导出仅保留 render_cls（矢量瓦片渲染分类）',
     },
     road: {
         label: '道路线',
         geom: 'polyline',
-        keys: ['name'],
-        desc: '道路中心线（type=1 变体）；导出仅保留 name',
+        keys: ['render_cls'],
+        desc: '分级道路网（type=1 变体）；导出仅保留 render_cls（道路等级渲染分类）',
     },
     region: {
         label: '区域/地块面线',
         geom: 'polygon/polyline',
-        keys: ['region_class'],
-        desc: '地块/水面/绿地等面要素与区域线；导出仅保留 region_class（water/green/parcel/top/line 等）',
+        keys: ['render_cls'],
+        desc: '水系/绿地/用地地块与岸线/铁路/边界线；导出仅保留 render_cls（土地利用/线类渲染分类），自动过滤注记黑线',
     },
     building: {
         label: '建筑面',
         geom: 'polygon',
         keys: ['height_m'],
-        desc: '建筑轮廓 + 楼高（type=1 变体）；导出仅保留 height_m（米）',
+        desc: '建筑轮廓 + 楼高（type=1 变体，z14）；导出仅保留 height_m（米）',
     },
     transit: {
         label: '交通设施',
         geom: 'point/line/polygon',
-        keys: ['name'],
-        desc: '轨道交通/站点等交通要素（点/线/面混合）；导出仅保留 name',
+        keys: ['render_cls'],
+        desc: '轨道交通线/地铁站/公交编号/场站面（type=1 变体）；导出仅保留 render_cls（交通设施渲染分类）',
     },
 };
 
@@ -76,13 +76,13 @@ export function normalizeAmapLayerSelection(input: any): string[] {
 }
 
 /**
- * 按选中图层推导需要抓取的数据变体（固定映射，见文件头）。
+ * 按选中图层推导需要抓取的数据变体（精简单属性模式下恢复高速单变体：type=2 仅 poi，type=1 含 road/region/building/transit）。
  * @param {string[]} layers 已归一化的层码数组
- * @returns {number[]} 变体号数组（poi→2；road/region/building/transit→1）
+ * @returns {number[]} 变体号数组
  */
 export function amapVariantsForLayers(layers: string[]): number[] {
     const variants: number[] = [];
-    if (layers.some((l) => l === 'poi')) variants.push(2);
+    if (layers.includes('poi')) variants.push(2);
     if (layers.some((l) => l !== 'poi')) variants.push(1);
     return variants;
 }

@@ -103,7 +103,7 @@ export default {
             sourceTianditu: '天地图',
             sectionSource: '数据源',
             sourceDescTencent: '腾讯地图（腾讯位置服务）· 建筑层级（CE）：无需单独凭证；z16–18 小瓦片，批次更多，范围贴合更精细。',
-            sourceDescAmap: '高德地图（高德开放平台）· 全量解析：使用管理端凭证；固定 z14 大瓦片，支持 poi/road/region/building/transit 五类图层多选（默认建筑 building）；自动 GCJ-02→WGS-84 纠偏并按框选精确裁剪。',
+            sourceDescAmap: '高德地图（高德开放平台）· 精简高速解析：使用管理端凭证；支持 z12 / z14（z14 含建筑与全量五类图层，z12 含路网/区域/POI/交通）；每层仅保留 1 个核心属性（建筑保留 height_m，其余图层保留 render_cls 矢量瓦片渲染分类），自动过滤注记黑线并 GCJ-02→WGS-84 精确裁剪。',
             sourceDescTianditu: '天地图（国家地理信息公共服务平台）· 全量解析：使用管理端 L2 凭证；支持 z15–18，12 类图层可多选（默认建筑 CE），建议先用小范围验证。',
             vectorLayers: '矢量图层（多选，默认仅建筑 CE）',
             vectorLayersAll: '全选 / 全不选',

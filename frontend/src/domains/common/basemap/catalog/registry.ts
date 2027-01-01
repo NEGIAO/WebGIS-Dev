@@ -8,7 +8,11 @@
  * 不再每次重建 148 条条目。
  */
 import { ALL_BASEMAP_PRESETS } from '../definitions/basemapPresets';
-import { RECOMMENDED_PRESET_IDS } from '../definitions/category-recommended';
+import { RECOMMENDED_BASEMAPS, RECOMMENDED_PRESET_IDS } from '../definitions/category-recommended';
+
+const RECOMMENDED_ORDER_MAP: ReadonlyMap<string, number> = new Map(
+    RECOMMENDED_BASEMAPS.map((entry, index) => [entry.presetId, index]),
+);
 import { getLayerDefinitionById, getLayerRegistryVersion } from './layers';
 import {
     CATEGORY_LABELS,
@@ -123,7 +127,11 @@ export function getBasemapTree(): BasemapCategoryNode[] {
         if (!categoryEntries.length && category !== 'service') continue;
 
         if (category === 'recommended') {
-            nodes.push({ category, providers: [], entries: categoryEntries });
+            const orderedEntries = [...categoryEntries].sort(
+                (a, b) => (RECOMMENDED_ORDER_MAP.get(a.id) ?? Number.MAX_SAFE_INTEGER)
+                    - (RECOMMENDED_ORDER_MAP.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+            );
+            nodes.push({ category, providers: [], entries: orderedEntries });
             continue;
         }
 
