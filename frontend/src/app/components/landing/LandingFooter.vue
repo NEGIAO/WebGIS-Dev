@@ -127,7 +127,7 @@
             ></div>
             <div class="footer-meta">
                 <p class="footer-copyright">
-                    {{ t('landing.copyright') }}
+                    {{ t('landing.copyright', { year: currentYear }) }}
                 </p>
                 <div class="footer-links">
                     <router-link to="/privacy">
@@ -159,6 +159,8 @@ defineProps<{
     cjkBreak: (text: string) => string;
     t: (key: string, params?: Record<string, any>) => string;
 }>();
+
+const currentYear = new Date().getFullYear();
 </script>
 
 <style scoped>

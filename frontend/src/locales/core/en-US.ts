@@ -353,7 +353,7 @@ export default {
         terms: 'Terms of Service',
         homepage: 'Homepage',
         officialSite: 'Official Site',
-        copyright: '© 2026 NEGIAO\'s WebGIS. All rights reserved.',
+        copyright: '© {year} NEGIAO\'s WebGIS. All rights reserved.',
         langToggleAria: 'Interface language',
         /* Footer visitor stats (third-party source: 51.la) */
         visitorTitle: 'Site Traffic',
