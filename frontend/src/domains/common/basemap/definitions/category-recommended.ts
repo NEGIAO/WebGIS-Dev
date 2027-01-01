@@ -27,6 +27,7 @@ export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
     { presetId: 'imagery_tianditu_preset', note: '天地图影像 [imagery_tianditu, label_tianditu]' },
     { presetId: 'vector_tianditu_preset', note: '天地图矢量 [vector_tianditu, label_tianditu]' },
     { presetId: 'vector_amap_mvt_2d_preset', note: '高德MVT(2D) [vector_amap_mvt_2d]' },
+    { presetId: 'vector_amap_mvt_nolabel_preset', note: '高德MVT(无注记) [vector_amap_mvt_nolabel]' },
     { presetId: 'vector_tianditu_mvt_preset', note: '天地图MVT(科技深蓝) [vector_tianditu_mvt]' },
     { presetId: 'imagery_tuxin_wgs_preset', note: '图新影像 [imagery_tuxin]' },
     { presetId: 'vector_tuxin_wgs_preset', note: '图新矢量 [vector_tuxin]' },

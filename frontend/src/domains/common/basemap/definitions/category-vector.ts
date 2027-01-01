@@ -853,6 +853,20 @@ const definitions: TileLayerDefinition[] = [
         method: 'mvt',
         engines: ['ol'],
     },
+    // 2027-01-01 新增：高德 MVT 无注记样式
+    {
+        order: 323,
+        id: 'vector_amap_mvt_nolabel',
+        name: '高德矢量(MVT·无注记)',
+        catalogCategory: 'vector',
+        provider: 'AMAP',
+        coord: 'WGS84',
+        description: '高德矢量(MVT) 无注记风格 · AMAP / WGS84',
+        url: 'https://vpn.negiao.cn/amap-mvt/mvt/{z}/{x}/{y}.pbf',
+        styleUrl: 'https://vpn.negiao.cn/amap-mvt/style-nolabel.json',
+        method: 'mvt',
+        engines: ['ol'],
+    },
 ];
 
 export default definitions;

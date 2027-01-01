@@ -938,6 +938,12 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
         label: '高德MVT(涂鸦)',
         stack: ['vector_amap_mvt_graffiti'],
     },
+
+    {
+        id: 'vector_amap_mvt_nolabel_preset',
+        label: '高德MVT(无注记)',
+        stack: ['vector_amap_mvt_nolabel'],
+    },
 ];
 
 /** Preset labels use the public 1-based URL layer number. */
