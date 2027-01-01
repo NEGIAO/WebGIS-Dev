@@ -27,9 +27,33 @@ export const ADMIN_STREAM_MODES: AdminStreamMode[] = ['auto', 'on', 'off'];
 
 /** v2：新增 default 态，旧 v1 值升版使存量用户回到「跟随管理员」语义 */
 const STREAM_MODE_STORAGE_KEY = 'chat:streamMode:v2';
+/** 个人 Key 模式「浏览器直连优先」开关（默认开启，仅在 CORS/网络失败时自动回退后端代理） */
+const DIRECT_BROWSER_STORAGE_KEY = 'chat:personalDirectBrowser:v1';
 
 /** 模块级共享响应式状态：配置面板与聊天调用链共用同一引用，改偏好即时生效 */
 export const streamModeRef = ref<StreamMode>(readStreamMode());
+export const directBrowserRef = ref<boolean>(readDirectBrowser());
+
+export function readDirectBrowser(): boolean {
+    try {
+        const raw = localStorage.getItem(DIRECT_BROWSER_STORAGE_KEY);
+        if (raw === null) return true;
+        return raw !== '0' && raw !== 'false';
+    } catch {
+        return true;
+    }
+}
+
+export function saveDirectBrowser(enabled: boolean): boolean {
+    const value = Boolean(enabled);
+    directBrowserRef.value = value;
+    try {
+        localStorage.setItem(DIRECT_BROWSER_STORAGE_KEY, value ? '1' : '0');
+    } catch {
+        /* noop */
+    }
+    return value;
+}
 
 /** 把任意输入归一化为四态，非法值回落 default（与后端 normalize_stream_mode 对齐三态部分） */
 export function normalizeStreamMode(value: unknown): StreamMode {

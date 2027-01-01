@@ -108,3 +108,17 @@ def _build_chat_messages(
     request_messages.extend(history_items)
     request_messages.append({"role": "user", "content": str(user_message or "").strip()})
     return request_messages
+
+
+def _append_ttft_param(request_params: str, ttft_ms: Optional[float]) -> str:
+    """将首字耗时 ttft_ms 安全写入调用日志 JSON（失败时原样回退）。"""
+    if ttft_ms is None:
+        return request_params
+    try:
+        import json
+
+        params_obj = json.loads(request_params)
+        params_obj["ttft_ms"] = ttft_ms
+        return json.dumps(params_obj, ensure_ascii=False)
+    except Exception:
+        return request_params

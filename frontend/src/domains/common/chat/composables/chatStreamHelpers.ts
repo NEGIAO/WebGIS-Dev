@@ -184,3 +184,115 @@ export function createTypewriterRevealer() {
 
 	return { reveal, cancel };
 }
+
+export interface ChatTurnMeta {
+	isTurnStart: boolean;
+	isTurnEnd: boolean;
+	isInTurn: boolean;
+	isTurnStreaming: boolean;
+	headerModel: string;
+	headerTime: unknown;
+	turnElapsedMs: number;
+	turnTtftMs: number;
+	turnTotalTokens: number;
+	turnTokensPerSec: number;
+	turnHasFallback: boolean;
+	turnCopyIndex: number;
+}
+
+function hasNonWhitespace(value: unknown): boolean {
+	if (typeof value !== 'string') return false;
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code !== 32 && code !== 10 && code !== 13 && code !== 9) return true;
+	}
+	return false;
+}
+
+/** 计算连续 assistant / toolStatus 消息的回合元数据（免整段 trim，含 TTFT 与 tok/s）。 */
+export function computeChatTurnMeta(list: any[], isLoading: boolean): ChatTurnMeta[] {
+	const result: ChatTurnMeta[] = new Array(list.length);
+	let i = 0;
+	while (i < list.length) {
+		const msg = list[i];
+		if (msg?.role !== 'assistant') {
+			result[i] = {
+				isTurnStart: false,
+				isTurnEnd: false,
+				isInTurn: false,
+				isTurnStreaming: false,
+				headerModel: '',
+				headerTime: msg?.time,
+				turnElapsedMs: 0,
+				turnTtftMs: 0,
+				turnTotalTokens: 0,
+				turnTokensPerSec: 0,
+				turnHasFallback: false,
+				turnCopyIndex: -1,
+			};
+			i++;
+			continue;
+		}
+		const start = i;
+		let end = i;
+		if (i > 0) {
+			while (end + 1 < list.length && list[end + 1]?.role === 'assistant') end++;
+		}
+		let headerModel = '';
+		let turnElapsedMs = 0;
+		let turnTtftMs = 0;
+		let turnTotalTokens = 0;
+		let turnCompletionTokens = 0;
+		let turnGenMs = 0;
+		let turnHasFallback = false;
+		let turnCopyIndex = -1;
+		let anyStreaming = false;
+		for (let k = start; k <= end; k++) {
+			const item = list[k];
+			if (item?.model) headerModel = String(item.model);
+			const itemElapsed = Number(item?.elapsedMs);
+			const itemTtft = Number(item?.ttftMs);
+			if (Number.isFinite(itemElapsed) && itemElapsed > 0) turnElapsedMs += itemElapsed;
+			if (Number.isFinite(Number(item?.durationMs))) turnElapsedMs += Number(item.durationMs);
+			if (turnTtftMs === 0 && Number.isFinite(itemTtft) && itemTtft > 0) turnTtftMs = itemTtft;
+			if (Number.isFinite(Number(item?.usage?.total_tokens))) turnTotalTokens += Number(item.usage.total_tokens);
+			const itemComp = Number(item?.usage?.completion_tokens);
+			if (Number.isFinite(itemComp) && itemComp > 0) {
+				turnCompletionTokens += itemComp;
+				const genWindow = Number.isFinite(itemElapsed) && itemElapsed > 0
+					? (Number.isFinite(itemTtft) && itemTtft > 0 && itemElapsed - itemTtft >= 150
+						? itemElapsed - itemTtft
+						: itemElapsed)
+					: 0;
+				turnGenMs += genWindow;
+			}
+			if (item?.streamFallback) turnHasFallback = true;
+			if (!item?.isToolStatus && hasNonWhitespace(item?.content)) turnCopyIndex = k;
+			if (item?.streamingState) anyStreaming = true;
+		}
+		const turnTokensPerSec =
+			turnCompletionTokens > 0 && turnGenMs >= 150
+				? Math.round((turnCompletionTokens / turnGenMs) * 1000)
+				: 0;
+		const isTurnStreaming = anyStreaming || (end === list.length - 1 && isLoading && start > 0);
+		const headerTime = list[end]?.time || list[start]?.time;
+		for (let k = start; k <= end; k++) {
+			result[k] = {
+				isTurnStart: k === start,
+				isTurnEnd: k === end,
+				isInTurn: true,
+				isTurnStreaming,
+				headerModel,
+				headerTime,
+				turnElapsedMs,
+				turnTtftMs,
+				turnTotalTokens,
+				turnTokensPerSec,
+				turnHasFallback,
+				turnCopyIndex,
+			};
+		}
+		i = end + 1;
+	}
+	return result;
+}

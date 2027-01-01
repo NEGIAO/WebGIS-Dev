@@ -51,9 +51,17 @@ CONFIG_KEY_EXTRA_BODY = "agent_extra_body"
 # 纯常量而非 get_str：该值是 system_config L2 键，不新增 env 配置项。
 CONFIG_KEY_AGENT_STREAM_MODE = "agent_stream_mode"
 
-# 默认 AI 专属配置键（管理员配置，前端默认使用的 base_url / model / api_key）
+# 默认 AI 专属配置键（管理员配置，前端默认使用的免费共享通道）
+# 独立于额度通道（agent_*），严禁继承 magpie 的 extra_body / timeout / max_tokens
 CONFIG_KEY_DEFAULT_AI_API_KEY = "default_ai_api_key"
 CONFIG_KEY_DEFAULT_AI_BASE_URL = "default_ai_base_url"
 CONFIG_KEY_DEFAULT_AI_MODEL = "default_ai_model"
+CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS = "default_ai_timeout_seconds"
+CONFIG_KEY_DEFAULT_AI_MAX_TOKENS = "default_ai_max_tokens"
+CONFIG_KEY_DEFAULT_AI_EXTRA_BODY = "default_ai_extra_body"
+
+# 免费共享通道专用默认值：较短超时避免限流/排队时干等 2 分钟
+DEFAULT_AI_TIMEOUT_SECONDS = 35
+DEFAULT_AI_MAX_TOKENS = 16384
 
 USER_CONFIG_TABLE = "agent_user_config"

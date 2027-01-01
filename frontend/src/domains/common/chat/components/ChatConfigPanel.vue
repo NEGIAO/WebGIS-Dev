@@ -71,6 +71,24 @@
                         />
                     </div>
                 </label>
+
+                <div class="cfg-field cfg-switch-field">
+                    <div class="cfg-switch-row">
+                        <span class="cfg-label">{{ t('chat.directBrowserLabel') }}</span>
+                        <button
+                            type="button"
+                            role="switch"
+                            class="cfg-switch"
+                            :class="{ on: config.directBrowser !== false }"
+                            :aria-checked="config.directBrowser !== false"
+                            :aria-label="t('chat.directBrowserLabel')"
+                            @click="toggleDirectBrowser"
+                        >
+                            <span class="cfg-switch-thumb" />
+                        </button>
+                    </div>
+                    <span class="cfg-hint">{{ t('chat.directBrowserHint') }}</span>
+                </div>
             </div>
         </section>
 
@@ -755,14 +773,92 @@
     cursor: not-allowed;
 }
 
+.cfg-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.cfg-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 38px;
+    height: 22px;
+    padding: 2px;
+    border: none;
+    border-radius: 999px;
+    background: var(--border-primary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.16s ease;
+}
+
+.cfg-switch.on {
+    background: var(--brand-primary);
+}
+
+.cfg-switch-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--bg-primary);
+    box-shadow: 0 1px 3px rgba(var(--shadow-rgb, 20, 45, 25), 0.25);
+    transform: translateX(0);
+    transition: transform 0.16s ease;
+}
+
+.cfg-switch.on .cfg-switch-thumb {
+    transform: translateX(16px);
+}
+
+.cfg-switch:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 2px;
+}
+
 @media (pointer: coarse) {
 
     .cfg-head-btn,
     .cfg-input-btn,
     .cfg-primary-btn,
-    .cfg-text-btn {
+    .cfg-text-btn,
+    .cfg-switch {
         min-height: 40px;
         min-width: 40px;
+    }
+
+    .cfg-switch {
+        justify-content: flex-start;
+        width: 52px;
+        background: transparent;
+    }
+
+    .cfg-switch::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 24px;
+        transform: translateY(-50%);
+        border-radius: 999px;
+        background: var(--border-primary);
+        transition: background-color 0.16s ease;
+    }
+
+    .cfg-switch.on::before {
+        background: var(--brand-primary);
+    }
+
+    .cfg-switch-thumb {
+        position: relative;
+        margin-left: 1px;
+    }
+
+    .cfg-switch.on .cfg-switch-thumb {
+        transform: translateX(28px);
     }
 }
 </style>

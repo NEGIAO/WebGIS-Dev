@@ -25,6 +25,8 @@ from .constants import (
     DEFAULT_AGENT_TEMPERATURE,
     DEFAULT_AGENT_TIMEOUT_SECONDS,
     DEFAULT_AGENT_TOP_P,
+    DEFAULT_AI_MAX_TOKENS,
+    DEFAULT_AI_TIMEOUT_SECONDS,
     logger,
 )
 from .schemas import AgentChatProxyRequest, AgentChatRequest
@@ -229,8 +231,16 @@ async def agent_chat_default_proxy(
     if override_model:
         model = override_model
 
-    override_timeout = int(payload.override_timeout_seconds) if payload.override_timeout_seconds is not None else DEFAULT_AGENT_TIMEOUT_SECONDS
-    override_max_tokens = int(payload.override_max_tokens) if payload.override_max_tokens is not None else DEFAULT_AGENT_MAX_TOKENS
+    override_timeout = (
+        int(payload.override_timeout_seconds)
+        if payload.override_timeout_seconds is not None
+        else int(default_config.get("timeout_seconds") or DEFAULT_AI_TIMEOUT_SECONDS)
+    )
+    override_max_tokens = (
+        int(payload.override_max_tokens)
+        if payload.override_max_tokens is not None
+        else int(default_config.get("max_tokens") or DEFAULT_AI_MAX_TOKENS)
+    )
     override_temp = float(payload.override_temperature) if payload.override_temperature is not None else DEFAULT_AGENT_TEMPERATURE
     override_top_p = float(payload.override_top_p) if payload.override_top_p is not None else float(DEFAULT_AGENT_TOP_P)
     override_extra_body = (
@@ -358,8 +368,16 @@ async def agent_chat_default_proxy_stream(
     if override_model:
         model = override_model
 
-    override_timeout = int(payload.override_timeout_seconds) if payload.override_timeout_seconds is not None else DEFAULT_AGENT_TIMEOUT_SECONDS
-    override_max_tokens = int(payload.override_max_tokens) if payload.override_max_tokens is not None else DEFAULT_AGENT_MAX_TOKENS
+    override_timeout = (
+        int(payload.override_timeout_seconds)
+        if payload.override_timeout_seconds is not None
+        else int(default_config.get("timeout_seconds") or DEFAULT_AI_TIMEOUT_SECONDS)
+    )
+    override_max_tokens = (
+        int(payload.override_max_tokens)
+        if payload.override_max_tokens is not None
+        else int(default_config.get("max_tokens") or DEFAULT_AI_MAX_TOKENS)
+    )
     override_temp = float(payload.override_temperature) if payload.override_temperature is not None else DEFAULT_AGENT_TEMPERATURE
     override_top_p = float(payload.override_top_p) if payload.override_top_p is not None else float(DEFAULT_AGENT_TOP_P)
     override_extra_body = (
@@ -396,6 +414,7 @@ async def agent_chat_default_proxy_stream(
 
     async def _event_generator():
         upstream_status = 200
+        ttft_ms = None
         yield ": connected\n\n"
         try:
             async for evt in r._iter_upstream_chat_events(
@@ -417,6 +436,8 @@ async def agent_chat_default_proxy_stream(
                 if evt_type == "_done":
                     yield "data: [DONE]\n\n"
                     continue
+                if evt_type in ("delta", "reasoning") and ttft_ms is None:
+                    ttft_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
                 if evt_type == "error":
                     upstream_status = 502
                 yield _sse_event(evt)
@@ -431,7 +452,7 @@ async def agent_chat_default_proxy_stream(
                     role=role,
                     status_code=upstream_status,
                     elapsed_ms=elapsed_ms,
-                    request_params=request_params,
+                    request_params=r._append_ttft_param(request_params, ttft_ms),
                     endpoint="/api/agent/chat/default-proxy/stream",
                 )
             )
@@ -491,6 +512,7 @@ async def agent_chat_proxy_stream(
 
     async def _event_generator():
         upstream_status = 200
+        ttft_ms = None
         yield ": connected\n\n"
         try:
             async for evt in r._iter_upstream_chat_events(
@@ -512,6 +534,8 @@ async def agent_chat_proxy_stream(
                 if evt_type == "_done":
                     yield "data: [DONE]\n\n"
                     continue
+                if evt_type in ("delta", "reasoning") and ttft_ms is None:
+                    ttft_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
                 if evt_type == "error":
                     upstream_status = 502
                 yield _sse_event(evt)
@@ -526,7 +550,7 @@ async def agent_chat_proxy_stream(
                     role=role,
                     status_code=upstream_status,
                     elapsed_ms=elapsed_ms,
-                    request_params=request_params,
+                    request_params=r._append_ttft_param(request_params, ttft_ms),
                     endpoint="/api/agent/chat/proxy/stream",
                 )
             )
@@ -628,6 +652,7 @@ async def agent_chat_completions_stream(
         upstream_status = 200
         streamed_chars = 0
         quota_consumed = False
+        ttft_ms = None
         yield ": connected\n\n"
         try:
             async for evt in r._iter_upstream_chat_events(
@@ -650,6 +675,8 @@ async def agent_chat_completions_stream(
                     yield "data: [DONE]\n\n"
                     continue
                 if evt_type in ("delta", "reasoning"):
+                    if ttft_ms is None:
+                        ttft_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
                     streamed_chars += len(str(evt.get("delta") or ""))
                 if evt_type == "final":
                     usage = evt.get("usage")
@@ -692,7 +719,7 @@ async def agent_chat_completions_stream(
                     role=role,
                     status_code=upstream_status,
                     elapsed_ms=elapsed_ms,
-                    request_params=request_params,
+                    request_params=r._append_ttft_param(request_params, ttft_ms),
                     endpoint="/api/agent/chat/completions/stream",
                 )
             )

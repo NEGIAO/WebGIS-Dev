@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import sys
+import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 import httpx
@@ -275,9 +276,11 @@ async def _iter_upstream_chat_events(
         payload["tools"] = tools
         payload["tool_choice"] = tool_choice if tool_choice is not None else "auto"
 
+    # 尊重各渠道独立配置的超时（不再强行抬高至 120s），避免免费慢渠道限流/排队时长时间挂起
+    read_timeout = max(10.0, min(float(int(timeout_seconds)), 360.0))
     timeout = httpx.Timeout(
-        connect=10.0,
-        read=float(max(int(timeout_seconds), 120)),
+        connect=min(10.0, read_timeout),
+        read=read_timeout,
         write=10.0,
         pool=10.0,
     )
@@ -294,6 +297,8 @@ async def _iter_upstream_chat_events(
     last_error = "upstream returned empty content"
     last_zero_output: Optional[Dict[str, Any]] = None
     emitted_any = False
+    stream_started_at = time.perf_counter()
+    ttft_ms: Optional[float] = None
 
     _MAX_TRANSPORT_RETRY_PASSES = 1
     had_transport_error = False
@@ -396,10 +401,14 @@ async def _iter_upstream_chat_events(
                                 if first_choice and reasoning_delta.strip():
                                     reasoning_count += 1
                                 if reasoning_delta:
+                                    if ttft_ms is None:
+                                        ttft_ms = round((time.perf_counter() - stream_started_at) * 1000.0, 1)
                                     reasoning_parts.append(reasoning_delta)
                                     emitted_any = True
                                     yield {"type": "reasoning", "delta": reasoning_delta}
                                 if delta:
+                                    if ttft_ms is None:
+                                        ttft_ms = round((time.perf_counter() - stream_started_at) * 1000.0, 1)
                                     content_parts.append(delta)
                                     committed = True
                                     emitted_any = True
@@ -441,9 +450,11 @@ async def _iter_upstream_chat_events(
                                         "[agent-stream] non-SSE fallback applied (mode=auto): %s | preview=%r",
                                         endpoint, "".join(non_sse_buffer)[:120],
                                     )
+                                    fallback_ttft_ms = round((time.perf_counter() - stream_started_at) * 1000.0, 1)
                                     for fallback_evt in fallback_events:
                                         if fallback_evt.get("type") == "final":
                                             fallback_evt["stream_fallback"] = "non_sse"
+                                            fallback_evt["ttft_ms"] = fallback_ttft_ms
                                         yield fallback_evt
                                     yield {"type": "_done"}
                                     return
@@ -525,6 +536,8 @@ async def _iter_upstream_chat_events(
         }
         if reasoning_parts:
             final_event["reasoning"] = "".join(reasoning_parts)
+        if ttft_ms is not None:
+            final_event["ttft_ms"] = ttft_ms
         yield final_event
         yield {"type": "_done"}
     else:

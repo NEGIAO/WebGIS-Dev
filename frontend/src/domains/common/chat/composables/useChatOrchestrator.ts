@@ -10,12 +10,26 @@ import type { BasemapQuickCommand } from '@common/chat/constants/basemapQuickCom
 import {
 	buildFirstMessageLocationText,
 	createRafStreamFlusher,
-	createTypewriterRevealer,
 	forceDownloadModeForExport,
 	formatMapContextBadge,
 	stableToolSignature,
 	summarizeToolArgs,
 } from './chatStreamHelpers';
+
+/** 仅这些会移动相机/切换视图或底图的工具需要等待动画空闲与 URL 同步；其余只读/样式/图层工具零等待直取快照 */
+const CAMERA_OR_VIEW_TOOLS = new Set([
+	'search_and_zoom',
+	'switch_basemap',
+	'set_map_view',
+	'set_view_center',
+	'set_camera_orientation',
+	'zoom_to_extent',
+	'zoom_to_layer',
+]);
+
+function needsSettledMapContext(toolCalls: Array<{ name?: string }>): boolean {
+	return toolCalls.some((tc) => CAMERA_OR_VIEW_TOOLS.has(String(tc?.name || '')));
+}
 
 export interface ChatOrchestratorDeps {
 	isLoading: Ref<boolean>;
@@ -37,7 +51,6 @@ export interface ChatOrchestratorDeps {
 export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 	let requestSeq = 0;
 	const rafFlusher = createRafStreamFlusher();
-	const typewriter = createTypewriterRevealer();
 
 	const refreshMapContextBadge = () => {
 		try {
@@ -63,6 +76,9 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		const now = Date.now();
 		if (thinkingStartedAt > 0 && !msg.thinkingMs) {
 			msg.thinkingMs = Math.max(0, now - thinkingStartedAt);
+		}
+		if (!msg.ttftMs && Number.isFinite(Number(round?.ttftMs)) && Number(round.ttftMs) > 0) {
+			msg.ttftMs = Number(round.ttftMs);
 		}
 		msg.elapsedMs = Math.max(0, now - startedAt);
 		if (round?.usedModel) msg.model = round.usedModel;
@@ -102,10 +118,13 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 			},
 			onReasoning: (accumulated: string) => {
 				if (seq !== requestSeq || !msg) return;
+				const now = Date.now();
+				if (!msg.ttftMs && Number.isFinite(Number(msg.startedAt)) && Number(msg.startedAt) > 0) {
+					msg.ttftMs = Math.max(1, now - Number(msg.startedAt));
+				}
 				if (getThinkingStart() === 0) {
-					const ts = Date.now();
-					setThinkingStart(ts);
-					msg.thinkingStartedAt = ts;
+					setThinkingStart(now);
+					msg.thinkingStartedAt = now;
 				}
 				msg.streamingState = 'thinking';
 				latestReasoning = accumulated;
@@ -113,8 +132,12 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 			},
 			onDelta: (accumulated: string) => {
 				if (seq !== requestSeq || !msg) return;
+				const now = Date.now();
+				if (!msg.ttftMs && Number.isFinite(Number(msg.startedAt)) && Number(msg.startedAt) > 0) {
+					msg.ttftMs = Math.max(1, now - Number(msg.startedAt));
+				}
 				if (getThinkingStart() > 0 && !msg.thinkingMs) {
-					msg.thinkingMs = Math.max(0, Date.now() - getThinkingStart());
+					msg.thinkingMs = Math.max(0, now - getThinkingStart());
 				}
 				msg.streamingState = 'answering';
 				latestDelta = accumulated;
@@ -243,7 +266,9 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 			}
 		});
 
-		const resultingMapContext = await deps.mapContextApi.buildSettledMapContext();
+		const resultingMapContext = needsSettledMapContext(toolCalls)
+			? await deps.mapContextApi.buildSettledMapContext()
+			: deps.mapContextApi.buildMapContext();
 		deps.mapContextBadge.value = formatMapContextBadge(resultingMapContext);
 		return { toolResultSummary, userResultSummary, resultingMapContext };
 	};
@@ -405,7 +430,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 						nextRound = await deps.config.callLLM({
 							message: `原始任务：${userMsg}\n当前工具结果已在历史中。若仍有未完成步骤，下一步只输出下一个 tool_call 块；若全部完成，输出包含具体结果的最终答复，并说明是否改变了地图状态。不要输出执行状态占位语。`,
 							history: pendingHistory.slice(-10),
-							locationContext: '',
+							locationContext: locationContextText,
 							mapContext: pendingMapContext,
 							systemPrompt,
 							tools: activeTools,
@@ -443,16 +468,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 
 					if (nextCalls.length === 0) {
 						if (nextText) {
-							if (nextRound.streamed) {
-								list[finalIdx].content = nextText;
-							} else {
-								await typewriter.reveal({
-									getTarget: () => list[finalIdx],
-									fullText: nextText,
-									isStale: () => seq !== requestSeq,
-									onStep: () => deps.messageListRef.value?.scrollToBottom(false),
-								});
-							}
+							list[finalIdx].content = nextText;
 						} else {
 							list[finalIdx].content = `${deps.t('chat.opDone')}：\n${lastUserResultSummary}`;
 						}
@@ -500,16 +516,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 					pendingCalls = nextCalls;
 				}
 			} else {
-				if (firstRound.streamed) {
-					list[assistantMsgIndex].content = reply || deps.t('chat.emptyReply');
-				} else {
-					await typewriter.reveal({
-						getTarget: () => list[assistantMsgIndex],
-						fullText: reply || deps.t('chat.emptyReply'),
-						isStale: () => seq !== requestSeq,
-						onStep: () => deps.messageListRef.value?.scrollToBottom(false),
-					});
-				}
+				list[assistantMsgIndex].content = reply || deps.t('chat.emptyReply');
 				finalizeMessageMeta(list[assistantMsgIndex], firstRound, firstStartedAt, firstThinkingStart);
 			}
 
@@ -546,6 +553,11 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 				targetMsg.content = deps.t('chat.requestFailed', { error: error.message });
 			}
 			targetMsg.isError = true;
+			targetMsg.errorMode = deps.config.isDefaultAIMode
+				? 'default-ai'
+				: deps.config.isPersonalMode
+					? 'personal'
+					: 'proxy';
 		} finally {
 			if (seq === requestSeq) {
 				deps.setAbortController(null);
@@ -647,11 +659,24 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		void dispatchSend(text, { skipUserPush: true });
 	};
 
+	const handleSwitchAndRetry = async (msgIndex: number) => {
+		if (deps.isLoading.value) return;
+		const text = deps.session.prepareRetryFromMessage(msgIndex);
+		if (!text) {
+			deps.message.warning(deps.t('chat.noRegenerate'));
+			return;
+		}
+		if (typeof deps.config.switchRoutingMode === 'function') {
+			const switched = await deps.config.switchRoutingMode('proxy');
+			if (!switched) return;
+		}
+		void dispatchSend(text, { skipUserPush: true });
+	};
+
 	const dispose = () => {
 		deps.getAbortController()?.abort();
 		deps.setAbortController(null);
 		rafFlusher.cancel();
-		typewriter.cancel();
 	};
 
 	return {
@@ -665,6 +690,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
 		handleRegenerate,
 		handleEditResend,
 		handleRetry,
+		handleSwitchAndRetry,
 		dispose,
 	};
 }

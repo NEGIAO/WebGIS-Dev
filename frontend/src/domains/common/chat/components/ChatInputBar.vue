@@ -143,45 +143,41 @@
 .chat-footer {
     position: relative;
     flex: 0 0 auto;
-    padding: 8px 12px 5px;
+    padding: 8px 12px max(6px, env(safe-area-inset-bottom, 0px));
     background: var(--bg-primary);
-    box-shadow: 0 -1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
 }
 
 .input-shell {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    border-radius: 14px;
+    border-radius: 18px;
     background: var(--bg-secondary);
-    padding: 8px 8px 6px 12px;
-    box-shadow:
-        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.1),
-        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
-    transition: box-shadow 0.18s ease, background-color 0.18s ease;
+    padding: 9px 9px 7px 14px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.1);
+    box-shadow: 0 2px 10px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.14);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
 }
 
 .input-shell:hover {
-    box-shadow:
-        0 0 0 1px rgba(var(--brand-primary-rgb), 0.35),
-        0 4px 12px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
+    border-color: rgba(var(--brand-primary-rgb), 0.38);
 }
 
 .input-shell:focus-within {
     background: var(--bg-primary);
-    box-shadow:
-        0 0 0 1.5px var(--brand-primary),
-        0 0 0 4px rgba(var(--brand-primary-rgb), 0.1);
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.12);
 }
 
 .input-shell.is-busy {
-    box-shadow: 0 0 0 1px rgba(var(--danger-rgb), 0.38);
+    border-color: rgba(var(--danger-rgb), 0.42);
+    box-shadow: none;
 }
 
 .input-shell.is-busy:focus-within {
-    box-shadow:
-        0 0 0 1.5px var(--danger),
-        0 0 0 4px rgba(var(--danger-rgb), 0.1);
+    border-color: var(--danger);
+    box-shadow: 0 0 0 3px rgba(var(--danger-rgb), 0.12);
 }
 
 textarea {
@@ -424,6 +420,10 @@ textarea::placeholder {
 }
 
 @media (max-width: 700px) {
+    .chat-footer {
+        padding: 8px 10px max(8px, env(safe-area-inset-bottom, 0px));
+    }
+
     textarea {
         font-size: 16px;
     }
@@ -438,6 +438,10 @@ textarea::placeholder {
 }
 
 @media (pointer: coarse) {
+    .footer-hint {
+        display: none;
+    }
+
     .round-btn,
     .tool-btn,
     .quick-item {

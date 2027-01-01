@@ -133,6 +133,9 @@ async def admin_get_default_ai_config(
             "api_key": config.get("api_key", ""),
             "base_url": config.get("base_url", ""),
             "model": config.get("model", ""),
+            "timeout_seconds": config.get("timeout_seconds"),
+            "max_tokens": config.get("max_tokens"),
+            "extra_body": config.get("extra_body") or {},
             "is_configured": bool(config.get("is_configured")),
         },
     }
@@ -159,6 +162,9 @@ async def admin_update_default_ai_config(
         "data": {
             "base_url": saved.get("base_url", ""),
             "model": saved.get("model", ""),
+            "timeout_seconds": saved.get("timeout_seconds"),
+            "max_tokens": saved.get("max_tokens"),
+            "extra_body": saved.get("extra_body") or {},
             "is_configured": bool(saved.get("is_configured")),
         },
     }
@@ -174,6 +180,8 @@ async def get_default_ai_config() -> Dict[str, Any]:
         "data": {
             "base_url": config.get("base_url", ""),
             "model": config.get("model", ""),
+            "timeout_seconds": config.get("timeout_seconds"),
+            "max_tokens": config.get("max_tokens"),
             "is_configured": bool(config.get("is_configured")),
         },
     }

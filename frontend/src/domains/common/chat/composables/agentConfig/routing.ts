@@ -54,7 +54,7 @@ export function createRoutingMethods(
             };
         },
 
-        /** 加载管理员配置的默认 AI（成功则切入默认 AI 模式） */
+        /** 加载管理员配置的默认 AI（成功则切入免费共享模式） */
         async loadDefaultAIConfig() {
             try {
                 const result = await apiGetDefaultAIConfig();
@@ -65,10 +65,12 @@ export function createRoutingMethods(
                         ...emptyDirectConfig(),
                         base_url: String(data.base_url || ''),
                         model: String(data.model || ''),
+                        ...(Number(data.timeout_seconds) > 0 ? { timeout_seconds: Number(data.timeout_seconds) } : {}),
+                        ...(Number(data.max_tokens) > 0 ? { max_tokens: Number(data.max_tokens) } : {}),
                     };
                     config.modelName = data.model;
                     config.serviceReady = true;
-                    config.statusHint = `默认 AI 模式：使用管理员配置的 ${data.model}（经后端代理转发，Key 安全存储在后端）。`;
+                    config.statusHint = `免费共享模式：使用管理员配置的 ${data.model}（不扣额度，参数与高速额度通道独立）。`;
                 } else {
                     config.isDefaultAIMode = false;
                 }
@@ -77,27 +79,46 @@ export function createRoutingMethods(
             }
         },
 
-        /** 切换路由模式：默认 AI/个人 Key ←→ 后端代理 */
-        async toggleRoutingMode() {
-            if (config.isDirectMode) {
-                const preservedModel = config.directConfig.model;
+        /** 显式切换到指定路由模式（三模式：free / quota / personal） */
+        async switchRoutingMode(target: 'default-ai' | 'proxy' | 'personal'): Promise<boolean> {
+            if (target === 'personal') {
+                if (config.isPersonalMode) return true;
+                if (!config.directConfig?.api_key) {
+                    return false;
+                }
+                config.isDefaultAIMode = false;
+                config.isPersonalMode = true;
+                message.success('已切换为个人直连模式（浏览器直连优先，跨域自动回退）');
+            } else if (target === 'default-ai') {
+                await config.loadDefaultAIConfig();
+                if (!config.isDefaultAIMode) {
+                    message.warning('管理员尚未配置免费共享通道，请使用高速额度模式或填写个人 API Key');
+                    return false;
+                }
+                config.isPersonalMode = false;
+                message.success('已切换为免费共享模式（不扣额度）');
+            } else {
+                const preservedModel = config.isPersonalMode ? config.directConfig.model : '';
                 config.isDefaultAIMode = false;
                 config.isPersonalMode = false;
                 config.directConfig = emptyDirectConfig(preservedModel);
-                message.success('已切换为后端代理模式');
-            } else {
-                await config.loadDefaultAIConfig();
-                if (config.isDefaultAIMode) {
-                    message.success('已切换为默认 AI 模式（使用管理员配置的专属 Key，经后端代理转发）');
-                } else {
-                    message.warning('管理员尚未配置默认 AI 专属参数，请在个人配置中填写 API Key');
-                }
+                message.success('已切换为高速额度模式（托管多渠道，按 token 扣额度）');
             }
             config.syncDraftFromDirectConfig();
             onModeChanged();
             await config.reloadAgentConfig(false);
             await config.loadUserConfig(false);
             await config.loadAvailableModels();
+            return true;
+        },
+
+        /** 切换路由模式：免费共享/个人直连 ←→ 高速额度（保留旧签名兼容） */
+        async toggleRoutingMode() {
+            if (config.isDirectMode) {
+                await config.switchRoutingMode('proxy');
+            } else {
+                await config.switchRoutingMode('default-ai');
+            }
         },
 
         /** 刷新服务状态（三种模式分别处理模型/额度/提示语） */
@@ -137,11 +158,13 @@ export function createRoutingMethods(
                         config.directConfig.model ||
                         config.modelName ||
                         '未配置';
-                    // 默认 AI 模式使用免费 LLM，不扣用户额度、不受限制
-                    config.statusHint = `默认 AI 模式：使用管理员配置的 ${config.modelName}（免费，不扣除您的对话额度）。`;
+                    // 默认 AI 模式使用免费共享通道，不扣用户额度、不受限制
+                    config.statusHint = `免费共享模式：使用 ${config.modelName}（不扣额度；遇限流/超时可一键切至高速额度）。`;
                 } else if (config.isPersonalMode) {
                     config.serviceReady = true;
-                    config.statusHint = '个人 Key 模式：使用个人 API Key 经后端代理转发到 LLM 服务，避免浏览器 CORS 限制。';
+                    config.statusHint = config.directBrowser !== false
+                        ? '个人直连模式：浏览器直连上游优先（遇跨域/网络受阻自动回退后端代理）。'
+                        : '个人直连模式：当前设为经后端代理转发。';
 
                     try {
                         const dc = config.directConfig;
@@ -172,7 +195,9 @@ export function createRoutingMethods(
                             } else {
                                 config.modelName = dc.model || '未配置';
                             }
-                            config.statusHint = `个人 Key 模式：已选择模型 ${config.modelName}（共 ${pool.length} 个可用），经后端代理转发。`;
+                            config.statusHint = config.directBrowser !== false
+                                ? `个人直连模式：已选 ${config.modelName}（共 ${pool.length} 个可用），浏览器直连优先。`
+                                : `个人直连模式：已选 ${config.modelName}（共 ${pool.length} 个可用），经后端代理转发。`;
                         } else {
                             config.modelName = dc.model || '未配置';
                             config.statusHint = '个人 Key 模式：未获取到可用模型列表，使用配置中的默认模型。';
@@ -206,10 +231,10 @@ export function createRoutingMethods(
 
                     if (config.serviceReady) {
                         config.statusHint = config.quotaExhausted
-                            ? '今日对话额度已达上限，请明日再试。'
-                            : '后端 Agent 已连接，前端不会暴露任何对话密钥。';
+                            ? '今日对话额度已达上限，可切换免费共享或填写个人 API Key。'
+                            : '高速额度模式已连接（托管多渠道，按 token 扣额度，密钥不暴露前端）。';
                     } else {
-                        config.statusHint = '后端 Agent 未完成配置。请在配置中填写个人 API Key 启用直连模式。';
+                        config.statusHint = '高速额度通道未完成配置。可切换免费共享或填写个人 API Key。';
                     }
                 }
 

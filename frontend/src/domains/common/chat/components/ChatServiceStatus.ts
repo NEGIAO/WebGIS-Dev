@@ -3,8 +3,8 @@
  * V3.7.8：移动端信息栏瘦身——默认简洁模式（仅就绪/模式徽章一行），
  * 点击展开按钮查看模型/消耗/额度/说明详情；偏好持久化到 localStorage。
  */
-import { computed, defineComponent, ref, watch, type Component, type ComputedRef, type Ref } from 'vue';
-import { ArrowLeftRight, Bot, ChevronDown, ChevronUp, Coins, Cpu, Gauge, KeyRound, ShieldCheck } from '@lucide/vue';
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type Component, type ComputedRef, type Ref, type SetupContext } from 'vue';
+import { Bot, Check, ChevronDown, ChevronUp, Coins, Cpu, Gauge, KeyRound, Settings, ShieldCheck } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 
@@ -29,6 +29,7 @@ export class Instance {
     /** 路由模式图标：替代原文案内嵌 emoji，按模式返回 Lucide 组件 */
     public modeIcon: ComputedRef<Component>;
     public modelText: ComputedRef<string>;
+    public shortModelText: ComputedRef<string>;
     public sourceLabel: ComputedRef<string>;
     public modelTitle: ComputedRef<string>;
     public readyFullText: ComputedRef<string>;
@@ -38,13 +39,73 @@ export class Instance {
     public detailExpanded: Ref<boolean>;
     /** 展开按钮的可访问文案 */
     public detailToggleLabel: ComputedRef<string>;
+    /** 三模式切换弹层展开态 */
+    public modeMenuOpen = ref(false);
+    public modeWrapRef = ref<HTMLElement | null>(null);
+    public activeModeKey: ComputedRef<'default-ai' | 'proxy' | 'personal'>;
+    public modeOptions: ComputedRef<Array<{
+        key: 'default-ai' | 'proxy' | 'personal';
+        label: string;
+        desc: string;
+        icon: Component;
+        active: boolean;
+        tone: string;
+    }>>;
 
-    constructor(props: any) {
+    private onDocClick = (e: MouseEvent) => {
+        if (!this.modeMenuOpen.value) return;
+        const wrap = this.modeWrapRef.value;
+        if (wrap && !wrap.contains(e.target as Node)) {
+            this.modeMenuOpen.value = false;
+        }
+    };
+
+    private onDocKeydown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && this.modeMenuOpen.value) {
+            this.modeMenuOpen.value = false;
+        }
+    };
+
+    constructor(private props: any, private ctx: SetupContext<['open-config']>) {
         this.message = useMessage();
         const { t } = useLocale();
         this.t = t;
 
         this.isProxyMode = computed(() => !props.config.isDefaultAIMode && !props.config.isPersonalMode);
+
+        this.activeModeKey = computed(() => {
+            if (props.config.isDefaultAIMode) return 'default-ai';
+            return props.config.isPersonalMode ? 'personal' : 'proxy';
+        });
+
+        this.modeOptions = computed(() => [
+            {
+                key: 'default-ai',
+                label: this.t('chat.defaultAIMode'),
+                desc: this.t('chat.modeFreeDesc'),
+                icon: Bot,
+                active: this.activeModeKey.value === 'default-ai',
+                tone: 'tone-default-ai',
+            },
+            {
+                key: 'proxy',
+                label: this.t('chat.backendProxy'),
+                desc: this.t('chat.modeQuotaDesc'),
+                icon: ShieldCheck,
+                active: this.activeModeKey.value === 'proxy',
+                tone: 'tone-proxy',
+            },
+            {
+                key: 'personal',
+                label: this.t('chat.personalKeyMode'),
+                desc: props.config.directConfig?.api_key
+                    ? this.t('chat.modePersonalDesc')
+                    : this.t('chat.modePersonalSetup'),
+                icon: KeyRound,
+                active: this.activeModeKey.value === 'personal',
+                tone: 'tone-direct',
+            },
+        ]);
 
         this.modeTone = computed(() => {
             if (props.config.isDefaultAIMode) return 'tone-default-ai';
@@ -63,6 +124,12 @@ export class Instance {
         });
 
         this.modelText = computed(() => props.config.modelName || this.t('chat.notConfigured'));
+        this.shortModelText = computed(() => {
+            const raw = String(props.config.modelName || '').trim();
+            if (!raw) return this.t('chat.notConfigured');
+            const parts = raw.split('/');
+            return parts[parts.length - 1] || raw;
+        });
 
         this.sourceLabel = computed(() => {
             if (props.config.isDefaultAIMode) return this.t('chat.adminConfigured');
@@ -105,7 +172,38 @@ export class Instance {
                 if (exhausted) this.message.warning(this.t('chat.quotaExhaustedHint'));
             },
         );
+
+        onMounted(() => {
+            document.addEventListener('click', this.onDocClick, true);
+            document.addEventListener('keydown', this.onDocKeydown);
+        });
+        onBeforeUnmount(() => {
+            document.removeEventListener('click', this.onDocClick, true);
+            document.removeEventListener('keydown', this.onDocKeydown);
+        });
     }
+
+    public toggleModeMenu = () => {
+        this.modeMenuOpen.value = !this.modeMenuOpen.value;
+    };
+
+    public openConfigFromMenu = () => {
+        this.modeMenuOpen.value = false;
+        this.ctx.emit('open-config');
+    };
+
+    public selectMode = async (target: 'default-ai' | 'proxy' | 'personal') => {
+        this.modeMenuOpen.value = false;
+        if (target === 'personal' && !this.props.config.directConfig?.api_key) {
+            this.ctx.emit('open-config');
+            return;
+        }
+        if (typeof this.props.config.switchRoutingMode === 'function') {
+            await this.props.config.switchRoutingMode(target);
+        } else if (typeof this.props.config.toggleRoutingMode === 'function') {
+            await this.props.config.toggleRoutingMode();
+        }
+    };
 
     /** 切换详情展开态并持久化偏好（存储不可用时静默，仅影响下次默认态） */
     public toggleDetail = () => {
@@ -121,20 +219,22 @@ export class Instance {
 export default defineComponent({
     name: 'ChatServiceStatus',
     components: {
-        ArrowLeftRight,
         Bot,
+        Check,
         ChevronDown,
         ChevronUp,
         Coins,
         Cpu,
         Gauge,
         KeyRound,
+        Settings,
         ShieldCheck,
     },
     props: {
         config: { type: Object, required: true },
     },
-    setup(props) {
-        return new Instance(props);
+    emits: ['open-config'],
+    setup(props, ctx) {
+        return new Instance(props, ctx);
     },
 });

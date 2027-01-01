@@ -36,6 +36,12 @@ export async function apiAdminUpdateDefaultAIConfig(payload: any = {}) {
     if (payload.api_key !== undefined) body.api_key = String(payload.api_key || '').trim();
     if (payload.base_url !== undefined) body.base_url = String(payload.base_url || '').trim();
     if (payload.model !== undefined) body.model = String(payload.model || '').trim();
+    if (payload.timeout_seconds !== undefined && payload.timeout_seconds !== null && payload.timeout_seconds !== '')
+        body.timeout_seconds = Number(payload.timeout_seconds);
+    if (payload.max_tokens !== undefined && payload.max_tokens !== null && payload.max_tokens !== '')
+        body.max_tokens = Number(payload.max_tokens);
+    if (payload.extra_body !== undefined && payload.extra_body !== null)
+        body.extra_body = payload.extra_body;
     return backendAPI.post('/api/admin/agent/default-ai-config', body);
 }
 
@@ -278,6 +284,7 @@ async function agentChatStream(
     let quota: any = null;
     let cost = 0;
     let usage: any = null;
+    let ttftMs = 0;
     let streamFallback = '';
     let streamError = '';
     let done = false;
@@ -314,6 +321,9 @@ async function agentChatStream(
                     quota = evt.quota ?? null;
                     cost = Number(evt.cost) || 0;
                     usage = evt.usage || rawData?.usage || null;
+                    if (Number.isFinite(Number(evt.ttft_ms)) && Number(evt.ttft_ms) > 0) {
+                        ttftMs = Number(evt.ttft_ms);
+                    }
                     if (evt.stream_fallback) streamFallback = String(evt.stream_fallback);
                 } else if (evt.type === 'error') {
                     streamError = String(evt.message || 'upstream error');
@@ -329,8 +339,7 @@ async function agentChatStream(
         while (!done) {
             const { value, done: rdDone } = await reader.read();
             if (rdDone) {
-                buffer += decoder.decode();
-                buffer = buffer.replace(/\r\n/g, '\n');
+                buffer += decoder.decode().replace(/\r\n/g, '\n');
                 let frameEnd: number;
                 while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
                     const frame = buffer.slice(0, frameEnd);
@@ -343,9 +352,8 @@ async function agentChatStream(
                 }
                 break;
             }
-            buffer += decoder.decode(value, { stream: true });
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
             armIdleTimeout();
-            buffer = buffer.replace(/\r\n/g, '\n');
             let frameEnd: number;
             while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
                 const frame = buffer.slice(0, frameEnd);
@@ -390,6 +398,7 @@ async function agentChatStream(
         quota,
         cost,
         usage,
+        ttftMs: ttftMs || undefined,
         streamFallback,
         streamed: true as const,
     };
@@ -649,3 +658,5 @@ export async function apiAgentChatProxy(
         signal: options.signal,
     });
 }
+
+export { directOpenAIChat, directOpenAIChatStream } from './agentDirect';

@@ -47,6 +47,7 @@ from .routes_config import (
     update_agent_user_config,
 )
 from .routes_helpers import (
+    _append_ttft_param,
     _build_chat_messages,
     _consume_agent_quota_sync,
     _get_agent_tokens_per_unit,

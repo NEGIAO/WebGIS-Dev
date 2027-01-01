@@ -32,6 +32,7 @@ frontend/src/
 │   └── backend/
 │       ├── admin.ts  # 管理后台接口
 │       ├── agent.ts  # AI Agent 接口（三通道：后端代理/默认 AI/个人 Key，override 成对透传）
+│       ├── agentDirect.ts  # 个人 Key 浏览器直连 OpenAI 兼容端点（SSE/非流式 + CORS 回退判定）
 │       ├── auth.ts  # 轻量认证门面（保留签名/同步 OAuth，调用时加载 HTTP）
 │       ├── authEndpoints.ts  # 认证 HTTP 实现（登录/注册/发码与偏好，按需加载）
 │       ├── client.ts  # axios 实例、拦截器、错误处理

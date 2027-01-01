@@ -19,6 +19,7 @@ import {
 import { useLocale } from '@common/app/useLocale';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import {
+    saveDirectBrowser,
     saveStreamMode,
     STREAM_MODE_LABELS,
     type StreamMode,
@@ -114,6 +115,11 @@ export class Instance {
      *  V3.7.25 CR：改用 ThemedSelect 后 @change 直接回传选项 value（不再是 DOM Event） */
     public onStreamModeChange = (value: StreamMode) => {
         saveStreamMode(value);
+    };
+
+    public toggleDirectBrowser = () => {
+        const next = this.config.directBrowser === false;
+        saveDirectBrowser(next);
     };
 
     public onModelQueryInput = (event: Event) => {

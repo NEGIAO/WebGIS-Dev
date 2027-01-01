@@ -209,7 +209,10 @@ class AgentUserConfigUpdateRequest(BaseModel):
 
 
 class DefaultAIConfigUpdateRequest(BaseModel):
-    """管理员更新默认 AI 专属配置请求（base_url / model / api_key）。"""
+    """管理员更新默认 AI（免费共享通道）专属配置请求。"""
     api_key: Optional[str] = Field(default=None, max_length=5000, description="专属 API Key")
     base_url: Optional[str] = Field(default=None, max_length=240, description="LLM 端点地址")
     model: Optional[str] = Field(default=None, max_length=160, description="默认模型名称")
+    timeout_seconds: Optional[int] = Field(default=None, ge=5, le=360, description="独立超时（秒）")
+    max_tokens: Optional[int] = Field(default=None, ge=1, le=131072, description="独立最大输出 token")
+    extra_body: Optional[Dict[str, Any]] = Field(default=None, description="独立 extra_body（不与额度通道共享）")

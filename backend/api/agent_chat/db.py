@@ -22,7 +22,10 @@ from .constants import (
     CONFIG_KEY_BASE_URL,
     CONFIG_KEY_DEFAULT_AI_API_KEY,
     CONFIG_KEY_DEFAULT_AI_BASE_URL,
+    CONFIG_KEY_DEFAULT_AI_EXTRA_BODY,
+    CONFIG_KEY_DEFAULT_AI_MAX_TOKENS,
     CONFIG_KEY_DEFAULT_AI_MODEL,
+    CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS,
     CONFIG_KEY_TOP_P,
     CONFIG_KEY_EXTRA_BODY,
     CONFIG_KEY_MAX_TOKENS,
@@ -38,6 +41,8 @@ from .constants import (
     DEFAULT_AGENT_TIMEOUT_SECONDS,
     DEFAULT_AGENT_TOP_P,
     DEFAULT_AGENT_EXTRA_BODY,
+    DEFAULT_AI_MAX_TOKENS,
+    DEFAULT_AI_TIMEOUT_SECONDS,
     USER_CONFIG_TABLE,
     logger,
 )
@@ -703,10 +708,10 @@ def _cache_available_models_sync(models: List[Dict[str, Any]]) -> None:
 
 
 def _get_default_ai_config_sync() -> Dict[str, Any]:
-    """读取管理员配置的默认 AI 专属配置（base_url, model, api_key）。
+    """读取管理员配置的默认 AI（免费共享通道）专属配置。
 
-    从 system_config 表读取 default_ai_api_key / default_ai_base_url / default_ai_model，
-    返回配置字典。api_key 仅在内部使用，不对外暴露完整值。
+    完全独立于额度通道（agent_*），不再继承 CONFIG_KEY_EXTRA_BODY，
+    防止多渠道网关的思考开关等参数串味至免费上游。
     """
     _ensure_agent_chat_tables_sync()
     config_values = _get_system_config_values_sync(
@@ -714,7 +719,9 @@ def _get_default_ai_config_sync() -> Dict[str, Any]:
             CONFIG_KEY_DEFAULT_AI_API_KEY,
             CONFIG_KEY_DEFAULT_AI_BASE_URL,
             CONFIG_KEY_DEFAULT_AI_MODEL,
-            CONFIG_KEY_EXTRA_BODY,
+            CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS,
+            CONFIG_KEY_DEFAULT_AI_MAX_TOKENS,
+            CONFIG_KEY_DEFAULT_AI_EXTRA_BODY,
         ]
     )
 
@@ -722,10 +729,19 @@ def _get_default_ai_config_sync() -> Dict[str, Any]:
     base_url = str(config_values.get(CONFIG_KEY_DEFAULT_AI_BASE_URL, "")).strip()
     model = str(config_values.get(CONFIG_KEY_DEFAULT_AI_MODEL, "")).strip()
 
-    # V3.7.25：默认 AI 模式必须与后端代理通道一样读取管理员 extra_body，
-    # 否则管理员配置的思考开关（enable_thinking 等）对默认 AI 模式失效——
-    # 表现为思考过程消失。旧实现只返回 api_key/base_url/model 三个键。
-    extra_body_raw = str(config_values.get(CONFIG_KEY_EXTRA_BODY, "") or "").strip()
+    timeout_seconds = _safe_parse_int(
+        config_values.get(CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS),
+        DEFAULT_AI_TIMEOUT_SECONDS,
+        minimum=5,
+        maximum=360,
+    )
+    max_tokens = _safe_parse_int(
+        config_values.get(CONFIG_KEY_DEFAULT_AI_MAX_TOKENS),
+        DEFAULT_AI_MAX_TOKENS,
+        minimum=1,
+        maximum=131072,
+    )
+    extra_body_raw = str(config_values.get(CONFIG_KEY_DEFAULT_AI_EXTRA_BODY, "") or "").strip()
     extra_body: Dict[str, Any] = {}
     if extra_body_raw:
         try:
@@ -739,20 +755,15 @@ def _get_default_ai_config_sync() -> Dict[str, Any]:
         "api_key": api_key,
         "base_url": base_url,
         "model": model,
+        "timeout_seconds": timeout_seconds,
+        "max_tokens": max_tokens,
         "extra_body": extra_body,
         "is_configured": bool(api_key and base_url and model),
     }
 
 
 def _set_default_ai_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
-    """管理员更新默认 AI 专属配置（base_url, model, api_key）到 system_config 表。
-
-    Args:
-        updates: 包含可选字段 api_key, base_url, model 的字典
-
-    Returns:
-        更新后的完整默认 AI 配置
-    """
+    """管理员更新默认 AI（免费共享通道）专属配置到 system_config 表。"""
     _ensure_agent_chat_tables_sync()
 
     now_iso = iso_now()
@@ -767,6 +778,17 @@ def _set_default_ai_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
     if "model" in updates:
         model = _normalize_model(str(updates["model"] or ""))
         rows_to_upsert.append((CONFIG_KEY_DEFAULT_AI_MODEL, model, now_iso))
+    if "timeout_seconds" in updates:
+        timeout_val = _safe_parse_int(updates["timeout_seconds"], DEFAULT_AI_TIMEOUT_SECONDS, minimum=5, maximum=360)
+        rows_to_upsert.append((CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS, str(timeout_val), now_iso))
+    if "max_tokens" in updates:
+        max_tokens_val = _safe_parse_int(updates["max_tokens"], DEFAULT_AI_MAX_TOKENS, minimum=1, maximum=131072)
+        rows_to_upsert.append((CONFIG_KEY_DEFAULT_AI_MAX_TOKENS, str(max_tokens_val), now_iso))
+    if "extra_body" in updates:
+        extra_obj = _safe_parse_extra_body(updates["extra_body"], fallback={})
+        if extra_obj is None:
+            extra_obj = {}
+        rows_to_upsert.append((CONFIG_KEY_DEFAULT_AI_EXTRA_BODY, json.dumps(extra_obj, ensure_ascii=False), now_iso))
 
     if rows_to_upsert:
         try:

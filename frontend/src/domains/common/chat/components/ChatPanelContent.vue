@@ -45,23 +45,48 @@
                 >
                     <Settings :size="18" />
                 </button>
-                <button
-                    class="icon-btn"
-                    type="button"
-                    :title="t('chat.exportMarkdown')"
-                    @click="exportConversation"
+                <div
+                    ref="moreMenuRef"
+                    class="more-menu-wrap"
                 >
-                    <Download :size="18" />
-                </button>
-                <button
-                    class="icon-btn danger-btn"
-                    :class="{ 'is-armed': clearConfirmArmed }"
-                    type="button"
-                    :title="clearConfirmArmed ? t('chat.clearConfirmHint') : t('chat.clearHistory')"
-                    @click="clearHistory"
-                >
-                    <Trash2 :size="18" />
-                </button>
+                    <button
+                        class="icon-btn"
+                        type="button"
+                        :class="{ active: showMoreMenu }"
+                        aria-haspopup="menu"
+                        :aria-expanded="showMoreMenu ? 'true' : 'false'"
+                        :aria-label="t('chat.moreActions')"
+                        :title="t('chat.moreActions')"
+                        @click="toggleMoreMenu"
+                    >
+                        <MoreHorizontal :size="18" />
+                    </button>
+                    <div
+                        v-if="showMoreMenu"
+                        class="more-menu"
+                        role="menu"
+                    >
+                        <button
+                            class="more-menu-item"
+                            type="button"
+                            role="menuitem"
+                            @click="handleExportFromMenu"
+                        >
+                            <Download :size="15" />
+                            <span>{{ t('chat.exportMarkdown') }}</span>
+                        </button>
+                        <button
+                            class="more-menu-item danger"
+                            :class="{ 'is-armed': clearConfirmArmed }"
+                            type="button"
+                            role="menuitem"
+                            @click="handleClearFromMenu"
+                        >
+                            <Trash2 :size="15" />
+                            <span>{{ clearConfirmArmed ? t('chat.clearConfirmHint') : t('chat.clearHistory') }}</span>
+                        </button>
+                    </div>
+                </div>
                 <button
                     class="icon-btn"
                     type="button"
@@ -86,10 +111,18 @@
             @delete="deleteSession"
         />
 
-        <!-- 可滚动区域：配置面板 + 服务状态 -->
-        <div class="scroll-top-section">
-            <ChatConfigPanel v-if="showUserConfig" />
-            <ChatServiceStatus :config="config" />
+        <!-- 服务状态与模式工具条：独立于 scroll-top-section 之外，避免模式菜单被 overflow-y 裁剪 -->
+        <ChatServiceStatus
+            :config="config"
+            @open-config="handleOpenConfig"
+        />
+
+        <!-- 可滚动配置面板：仅展开时占位 -->
+        <div
+            v-if="showUserConfig"
+            class="scroll-top-section"
+        >
+            <ChatConfigPanel />
         </div>
 
         <!-- 消息列表（全宽排版 / 思考计时 / 折叠工具卡 / 编辑重发 / 重试） -->
@@ -101,6 +134,7 @@
             @regenerate="handleRegenerate"
             @edit-resend="handleEditResend"
             @retry="handleRetry"
+            @switch-and-retry="handleSwitchAndRetry"
             @open-config="handleOpenConfig"
         />
 
@@ -132,26 +166,28 @@
     /* 保留系统 UI 字体栈：Windows 下英文/数字走 Segoe UI、中文回退 Microsoft YaHei UI，
        避免 --font-base 将英文与坐标数字也强制落入 Microsoft YaHei */
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    background-color: var(--bg-secondary);
+    background-color: var(--bg-primary);
 }
 
 .chat-header {
+    position: relative;
     background: var(--bg-primary);
     color: var(--text-primary);
-    padding: 10px 12px 10px 14px;
+    padding: 8px 10px 8px 14px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    box-shadow: 0 1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
     z-index: var(--z-local-header);
 }
 
 .chat-title {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
+    flex: 1;
 }
 
 .chat-title-icon {
@@ -169,6 +205,7 @@
 .chat-title-text {
     font-weight: 700;
     font-size: 14px;
+    letter-spacing: -0.01em;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -188,9 +225,9 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -207,16 +244,68 @@
     color: var(--brand-primary-dark);
 }
 
-.header-controls .icon-btn.danger-btn:hover,
-.header-controls .icon-btn.danger-btn.is-armed {
-    background: rgba(var(--danger-rgb), 0.12);
+.more-menu-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.more-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: var(--z-local-menu);
+    min-width: 168px;
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.more-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.14s, color 0.14s;
+}
+
+.more-menu-item:hover {
+    background: var(--bg-secondary);
+}
+
+.more-menu-item.danger {
     color: var(--danger-dark);
+}
+
+.more-menu-item.danger:hover,
+.more-menu-item.danger.is-armed {
+    background: rgba(var(--danger-rgb), 0.1);
+    color: var(--danger-dark);
+}
+
+.more-menu-item.danger.is-armed {
+    font-weight: 600;
 }
 
 .session-count-dot {
     position: absolute;
-    top: 1px;
-    right: 1px;
+    top: 2px;
+    right: 2px;
     min-width: 13px;
     height: 13px;
     padding: 0 3px;
@@ -231,25 +320,30 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 配置面板 + 服务状态的可滚动包裹层 */
+/* 配置面板的可滚动包裹层 */
 .scroll-top-section {
     flex: 0 1 auto;
     min-height: 0;
-    max-height: 60%;
+    max-height: 58%;
     overflow-y: auto;
     overscroll-behavior: contain;
-    box-shadow: 0 1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+    background: var(--bg-secondary);
 }
 
 @media (max-width: 700px) {
+    .chat-header {
+        padding: 6px 8px 6px 12px;
+    }
+
     .header-controls {
-        gap: 2px;
+        gap: 1px;
     }
 
     .header-controls .icon-btn {
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
     }
 }
 
@@ -257,6 +351,11 @@
     .header-controls .icon-btn {
         width: 40px;
         height: 40px;
+    }
+
+    .more-menu-item {
+        min-height: 42px;
+        padding: 9px 12px;
     }
 }
 </style>

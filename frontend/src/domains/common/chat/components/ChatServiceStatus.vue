@@ -1,59 +1,113 @@
 <template>
     <div :class="['service-status', { 'is-exhausted': config.quotaExhausted }]">
-        <!-- 状态条（V3.7.8 简洁模式）：第一行恒放 就绪/模式 + 尾部详情切换按钮；
-             模型、消耗/额度、说明文案归入详情区，默认收起，点击切换按钮展开。
-             移动端信息栏不再默认渲染全部信息。 -->
-        <div class="status-strip">
-            <div class="status-row">
-                <!-- 就绪指示：色点 + 短标签；完整文案（含未就绪原因）挂在 title 上 -->
-                <span
-                    :class="['status-pill', 'ready-pill', config.serviceReady ? 'is-ready' : 'is-unready']"
-                    :title="readyFullText"
+        <!-- 单行现代化模式与模型工具条 -->
+        <div class="status-bar">
+            <div
+                ref="modeWrapRef"
+                class="mode-switch-wrap"
+            >
+                <button
+                    :class="['mode-trigger', modeTone, { 'is-open': modeMenuOpen }]"
+                    type="button"
+                    aria-haspopup="menu"
+                    :aria-expanded="modeMenuOpen ? 'true' : 'false'"
+                    :title="`${readyFullText} · ${modelTitle} · ${t('chat.clickToSwitchMode')}`"
+                    @click="toggleModeMenu()"
                 >
                     <span
-                        class="dot"
-                        aria-hidden="true"
+                        :class="['status-dot', config.serviceReady ? 'is-ready' : 'is-unready']"
+                        :aria-label="config.serviceReady ? t('chat.readyShort') : t('chat.notReadyShort')"
                     />
-                    <span class="pill-text">{{ config.serviceReady ? t('chat.readyShort') : t('chat.notReadyShort') }}</span>
-                </span>
-
-                <!-- 路由模式：点击切换（toggleRoutingMode 行为不变），尾部交换图标提示可切换 -->
-                <button
-                    :class="['status-pill', 'mode-pill', modeTone]"
-                    :title="t('chat.clickToSwitchMode')"
-                    @click="config.toggleRoutingMode()"
-                >
                     <component
                         :is="modeIcon"
-                        :size="11"
-                        class="pill-icon mode-icon"
+                        :size="13"
+                        class="mode-trigger-icon"
                         aria-hidden="true"
                     />
-                    <span class="pill-text">{{ modeLabel }}</span>
-                    <ArrowLeftRight
-                        :size="10"
-                        class="pill-icon swap-icon"
+                    <span class="mode-trigger-label">{{ modeLabel }}</span>
+                    <span
+                        class="mode-trigger-sep"
+                        aria-hidden="true"
+                    >·</span>
+                    <span class="mode-trigger-model">{{ shortModelText }}</span>
+                    <ChevronDown
+                        :size="13"
+                        :class="['mode-trigger-chevron', { open: modeMenuOpen }]"
+                        aria-hidden="true"
                     />
                 </button>
 
-                <!-- 当前模型 + 来源标记（详情区：简洁模式下隐藏） -->
-                <span
-                    v-show="detailExpanded"
-                    class="status-pill model-pill"
-                    :title="modelTitle"
+                <div
+                    v-if="modeMenuOpen"
+                    class="mode-menu"
+                    role="menu"
                 >
-                    <Cpu
+                    <button
+                        v-for="opt in modeOptions"
+                        :key="opt.key"
+                        type="button"
+                        role="menuitemradio"
+                        :aria-checked="opt.active ? 'true' : 'false'"
+                        :class="['mode-menu-item', opt.tone, { 'is-active': opt.active }]"
+                        @click="selectMode(opt.key)"
+                    >
+                        <span class="mode-menu-icon-wrap">
+                            <component
+                                :is="opt.icon"
+                                :size="14"
+                                class="mode-menu-icon"
+                                aria-hidden="true"
+                            />
+                        </span>
+                        <span class="mode-menu-body">
+                            <span class="mode-menu-title">{{ opt.label }}</span>
+                            <span class="mode-menu-desc">{{ opt.desc }}</span>
+                        </span>
+                        <Check
+                            v-if="opt.active"
+                            :size="14"
+                            class="mode-menu-check"
+                            aria-hidden="true"
+                        />
+                    </button>
+
+                    <div class="mode-menu-footer">
+                        <div class="mode-menu-meta">
+                            <span
+                                class="mode-menu-meta-model"
+                                :title="modelTitle"
+                            >{{ modelText }}</span>
+                            <span class="mode-menu-meta-quota">{{ quotaLabel }}</span>
+                        </div>
+                        <button
+                            type="button"
+                            class="mode-menu-cfg-btn"
+                            @click="openConfigFromMenu"
+                        >
+                            <Settings
+                                :size="13"
+                                aria-hidden="true"
+                            />
+                            <span>{{ t('chat.openConfigShort') }}</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="status-bar-right">
+                <span
+                    v-if="isProxyMode || config.quotaExhausted"
+                    :class="['quota-chip', { 'is-exhausted': config.quotaExhausted }]"
+                    :title="t('chat.todayQuota')"
+                >
+                    <Gauge
                         :size="11"
-                        class="pill-icon"
+                        class="quota-chip-icon"
+                        aria-hidden="true"
                     />
-                    <span class="pill-text">{{ modelText }}</span>
-                    <span
-                        v-if="sourceLabel"
-                        :class="['src-tag', modeTone]"
-                    >{{ sourceLabel }}</span>
+                    <span class="quota-chip-text">{{ quotaLabel }}</span>
                 </span>
 
-                <!-- 详情切换（V3.7.8）：简洁/详情两态，偏好持久化 -->
                 <button
                     :class="['detail-toggle', { 'is-expanded': detailExpanded }]"
                     type="button"
@@ -72,46 +126,58 @@
                     />
                 </button>
             </div>
+        </div>
 
-            <!-- 消耗 / 额度：详情区 -->
+        <!-- 可折叠详情条：额度耗尽时强制可见，防止警告被收起 -->
+        <div
+            v-show="detailExpanded || config.quotaExhausted"
+            :class="['status-detail', { 'is-exhausted': config.quotaExhausted }]"
+        >
             <div
                 v-show="detailExpanded"
-                class="status-row"
+                class="detail-meta-row"
             >
-                <!-- 本次消耗：仅后端代理计费模式出现 -->
+                <span
+                    class="detail-chip"
+                    :title="modelTitle"
+                >
+                    <Cpu
+                        :size="11"
+                        aria-hidden="true"
+                    />
+                    <span class="detail-chip-text">{{ modelText }}</span>
+                    <span
+                        v-if="sourceLabel"
+                        :class="['src-tag', modeTone]"
+                    >{{ sourceLabel }}</span>
+                </span>
                 <span
                     v-if="isProxyMode"
-                    class="status-pill cost-pill"
+                    class="detail-chip cost-chip"
                     :title="t('chat.lastCostLabel')"
                 >
                     <Coins
                         :size="11"
-                        class="pill-icon"
+                        aria-hidden="true"
                     />
-                    <span class="pill-text">{{ costText }}</span>
+                    <span>{{ costText }}</span>
                 </span>
-
-                <!-- 额度：默认 AI=免费 / 个人 Key=无限制 / 代理=今日已用/上限 -->
                 <span
-                    :class="['status-pill', 'quota-pill', modeTone, { 'is-exhausted': config.quotaExhausted }]"
+                    v-if="!isProxyMode && !config.quotaExhausted"
+                    class="detail-chip"
                     :title="t('chat.todayQuota')"
                 >
                     <Gauge
                         :size="11"
-                        class="pill-icon"
+                        aria-hidden="true"
                     />
-                    <span class="pill-text">{{ quotaLabel }}</span>
+                    <span>{{ quotaLabel }}</span>
                 </span>
             </div>
+            <p :class="['status-note', { 'is-exhausted': config.quotaExhausted }]">
+                {{ config.statusHint }}
+            </p>
         </div>
-
-        <!-- 说明文案（详情区）：额度耗尽时无论折叠与否强制显示——警告不可被折叠吞掉 -->
-        <p
-            v-show="detailExpanded || config.quotaExhausted"
-            :class="['status-note', { 'is-exhausted': config.quotaExhausted }]"
-        >
-            {{ config.statusHint }}
-        </p>
     </div>
 </template>
 
@@ -119,238 +185,197 @@
 
 <style scoped>
 .service-status {
-    /* 底部边界交给 .scroll-top-section 的渐隐分区线（V3.7.8 零散修补：避免双线叠影） */
-    background: var(--bg-primary);
-    padding: 8px 12px 7px;
+    position: relative;
+    /* 须低于 .chat-header (--z-local-header=4)，避免压住顶部更多菜单；仍高于消息区滚动阴影/按钮 (1~2) */
+    z-index: var(--z-local-sticky);
     flex: 0 0 auto;
+    overflow: visible;
+    padding: 6px 12px;
+    background: var(--bg-primary);
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
 }
 
-/* ========== 状态条：固定两行分组 ========== */
-/* 第一行恒放 就绪/模式/模型，第二行恒放 消耗/额度——分组由 DOM 结构决定，
-   而不是靠 flex-wrap 的偶然换行位置（否则 360px 与 300px 会切出不同分组）。
-   行内仍允许 wrap：360px 下三个 pill 恰好一行（3+2）；300px 装不下时模型 pill
-   整颗下移，而不是把每个 pill 都压成「已就…」「deepsee…」。 */
-.status-strip {
+.status-bar {
     display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.status-row {
-    display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    justify-content: space-between;
+    gap: 8px;
     min-width: 0;
 }
 
-.status-pill {
+.mode-switch-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+/* ========== 统一模式 + 模型触发器 ========== */
+.mode-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    /* 不收缩：宁可整颗换行，也不要把短标签挤成省略号 */
-    flex: 0 0 auto;
+    gap: 6px;
     min-width: 0;
     max-width: 100%;
-    padding: 2px 8px;
-    border: 1px solid var(--border-light);
-    border-radius: 999px;
+    height: 30px;
+    padding: 0 9px 0 8px;
+    border-radius: 9px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.09);
     background: var(--bg-secondary);
-    font-size: 11.5px;
-    line-height: 1.65;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    box-sizing: border-box;
-}
-
-.pill-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.pill-icon {
-    flex: 0 0 auto;
-    opacity: 0.62;
-}
-
-/* ========== 就绪色点 ========== */
-.dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex: 0 0 auto;
-    background: currentColor;
-}
-
-.ready-pill.is-ready {
-    color: var(--brand-primary-dark);
-    border-color: var(--brand-primary-light);
-    background: var(--bg-brand-light);
-}
-
-.ready-pill.is-ready .dot {
-    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.18);
-}
-
-.ready-pill.is-unready {
-    color: var(--danger-dark);
-    border-color: var(--danger-light);
-    background: var(--state-danger-bg);
-}
-
-.ready-pill.is-unready .dot {
-    box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.16);
-}
-
-/* ========== 色调（仅文字色） ========== */
-.tone-default-ai {
-    color: var(--brand-primary-dark);
-}
-
-.tone-direct {
-    color: var(--info-dark);
-}
-
-.tone-proxy {
-    color: var(--text-brand-dark);
-}
-
-/* ========== 路由模式 pill（可点击） ========== */
-.mode-pill {
-    cursor: pointer;
-    font-weight: 600;
+    color: var(--text-primary);
     font-family: inherit;
-    transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.mode-pill.tone-default-ai {
-    border-color: var(--brand-primary-light);
-    background: var(--bg-brand-light);
+.mode-trigger:hover {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.04);
+    border-color: rgba(var(--brand-primary-rgb), 0.34);
 }
 
-.mode-pill.tone-direct {
-    border-color: var(--state-info-border);
-    background: var(--state-info-bg);
+.mode-trigger.is-open {
+    background: var(--bg-primary);
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.12);
 }
 
-.mode-pill.tone-proxy {
-    border-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
-    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
-}
-
-.mode-pill:hover {
-    box-shadow: 0 1px 6px rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
-}
-
-.mode-pill:focus-visible {
+.mode-trigger:focus-visible {
     outline: 2px solid var(--brand-primary);
     outline-offset: 1px;
 }
 
-.swap-icon {
-    opacity: 0.42;
-    transition: opacity 0.15s;
+.status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--brand-primary);
 }
 
-.mode-pill:hover .swap-icon {
-    opacity: 0.85;
+.status-dot.is-ready {
+    background: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.2);
 }
 
-/* ========== 模型 pill ========== */
-.model-pill .pill-text {
-    max-width: 132px;
+.status-dot.is-unready {
+    background: var(--danger);
+    box-shadow: 0 0 0 2px rgba(var(--danger-rgb), 0.2);
 }
 
-.src-tag {
-    flex: 0 0 auto;
-    font-size: 9.5px;
-    font-weight: 500;
-    line-height: 1.55;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+.mode-trigger-icon {
+    flex-shrink: 0;
 }
 
-.src-tag.tone-default-ai {
-    background: rgba(var(--brand-primary-rgb), 0.14);
+.mode-trigger.tone-default-ai .mode-trigger-icon {
+    color: var(--brand-primary-dark);
 }
 
-.src-tag.tone-direct {
-    background: rgba(var(--info-rgb), 0.12);
+.mode-trigger.tone-direct .mode-trigger-icon {
+    color: var(--info-dark);
 }
 
-.src-tag.tone-proxy {
-    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.1);
+.mode-trigger.tone-proxy .mode-trigger-icon {
+    color: var(--text-brand-dark);
 }
 
-/* ========== 消耗 / 额度 pill ========== */
-.cost-pill .pill-text {
-    font-weight: 700;
-}
-
-.quota-pill .pill-text {
+.mode-trigger-label {
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: var(--text-primary);
 }
 
-/* 额度 pill 只保留文字色，容器回到中性底，避免与模式 pill 撞色 */
-.quota-pill.tone-default-ai,
-.quota-pill.tone-direct,
-.quota-pill.tone-proxy {
-    border-color: var(--border-light);
+.mode-trigger-sep {
+    color: var(--text-secondary);
+    opacity: 0.55;
+    flex-shrink: 0;
+}
+
+.mode-trigger-model {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+.mode-trigger-chevron {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    opacity: 0.72;
+    transition: transform 0.16s ease;
+}
+
+.mode-trigger-chevron.open {
+    transform: rotate(180deg);
+}
+
+/* ========== 右侧额度胶囊 + 详情切换 ========== */
+.status-bar-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.quota-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    max-width: 116px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
     background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-.quota-pill.is-exhausted,
-.quota-pill.is-exhausted .pill-text {
+.quota-chip-icon {
+    flex-shrink: 0;
+    opacity: 0.7;
+}
+
+.quota-chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.quota-chip.is-exhausted {
     color: var(--danger-dark);
-    font-weight: 700;
     border-color: var(--danger-light);
     background: var(--state-danger-bg);
 }
 
-/* ========== 说明文案 ========== */
-.status-note {
-    margin: 5px 0 0;
-    font-size: 11px;
-    line-height: 1.45;
-    color: var(--text-secondary);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-/* 额度耗尽：解除折叠，完整显示警告 */
-.status-note.is-exhausted {
-    display: block;
-    color: var(--danger-dark);
-    font-weight: 600;
-}
-
-/* ========== 详情切换按钮（V3.7.8） ========== */
 .detail-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
-    margin-left: auto;
+    width: 26px;
+    height: 26px;
     padding: 0;
-    border: 1px solid var(--border-light);
-    border-radius: 999px;
-    background: var(--bg-secondary);
+    border: none;
+    border-radius: 8px;
+    background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
     font-family: inherit;
-    opacity: 0.75;
-    transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.detail-toggle:hover {
-    opacity: 1;
-    border-color: var(--brand-primary-light);
-    background: var(--bg-brand-light);
+.detail-toggle:hover,
+.detail-toggle.is-expanded {
+    color: var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.1);
 }
 
 .detail-toggle:focus-visible {
@@ -358,43 +383,278 @@
     outline-offset: 1px;
 }
 
-.detail-toggle svg {
-    display: block;
+/* ========== 折叠详情条 ========== */
+.status-detail {
+    margin-top: 6px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    background: var(--bg-secondary);
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
-/* 触屏基线（判据 pointer: coarse，不用宽度断点）：可点击目标 ≥40px，
-   负 margin 抵消避免撑高状态行；图标 glyph 同步放大；按钮恒常显（非悬停浮现） */
-@media (pointer: coarse) {
-    .detail-toggle {
-        width: 40px;
-        height: 40px;
-        margin-top: -9px;
-        margin-bottom: -9px;
-        border: none;
-        background: transparent;
-    }
-
-    .detail-toggle svg {
-        width: 20px;
-        height: 20px;
-    }
-
-    /* 模式徽章新增图标：触屏 glyph 同步放大，按钮沿用既有点击区 */
-    .mode-icon {
-        width: 14px;
-        height: 14px;
-    }
+.status-detail.is-exhausted {
+    background: var(--state-danger-bg);
+    border-color: var(--danger-light);
 }
 
-/* 移动端：放宽 pill 触控高度 */
+.detail-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.detail-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.detail-chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cost-chip {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.src-tag {
+    flex-shrink: 0;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+}
+
+.src-tag.tone-default-ai {
+    color: var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.14);
+}
+
+.src-tag.tone-direct {
+    color: var(--info-dark);
+    background: rgba(var(--info-rgb), 0.12);
+}
+
+.src-tag.tone-proxy {
+    color: var(--text-brand-dark);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.09);
+}
+
+.status-note {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.48;
+    color: var(--text-secondary);
+}
+
+.status-note.is-exhausted {
+    color: var(--danger-dark);
+    font-weight: 600;
+}
+
+/* ========== 三模式切换弹层 ========== */
+.mode-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: var(--z-local-menu);
+    width: 276px;
+    max-width: calc(100vw - 24px);
+    padding: 6px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.09);
+    border-radius: 14px;
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.mode-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.mode-menu-item:hover {
+    background: var(--bg-secondary);
+}
+
+.mode-menu-item.is-active {
+    background: var(--bg-brand-light);
+    border-color: rgba(var(--brand-primary-rgb), 0.28);
+}
+
+.mode-menu-icon-wrap {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+}
+
+.mode-menu-item.tone-default-ai .mode-menu-icon-wrap {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+}
+
+.mode-menu-item.tone-direct .mode-menu-icon-wrap {
+    background: rgba(var(--info-rgb), 0.12);
+    color: var(--info-dark);
+}
+
+.mode-menu-item.tone-proxy .mode-menu-icon-wrap {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    color: var(--text-brand-dark);
+}
+
+.mode-menu-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mode-menu-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-primary);
+}
+
+.mode-menu-desc {
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.mode-menu-check {
+    flex-shrink: 0;
+    color: var(--brand-primary-dark);
+}
+
+.mode-menu-footer {
+    margin-top: 4px;
+    padding: 8px 6px 3px 10px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.mode-menu-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.mode-menu-meta-model {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mode-menu-meta-quota {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.mode-menu-cfg-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.1);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.mode-menu-cfg-btn:hover {
+    color: var(--brand-primary-dark);
+    border-color: rgba(var(--brand-primary-rgb), 0.35);
+    background: var(--bg-brand-light);
+}
+
+/* ========== 移动端与触控适配 ========== */
 @media (max-width: 700px) {
-    .status-pill {
-        padding: 3px 9px;
-        font-size: 12px;
+    .service-status {
+        padding: 6px 10px;
     }
 
-    .mode-pill {
-        min-height: 26px;
+    .mode-switch-wrap {
+        position: static;
+    }
+
+    .mode-menu {
+        left: 10px;
+        right: 10px;
+        width: auto;
+        max-width: none;
+    }
+
+    .quota-chip {
+        max-width: 96px;
+    }
+}
+
+@media (pointer: coarse) {
+    .mode-trigger {
+        min-height: 40px;
+    }
+
+    .mode-menu-item {
+        min-height: 48px;
+    }
+
+    .mode-menu-cfg-btn {
+        min-height: 40px;
+        padding: 0 12px;
+    }
+
+    .detail-toggle {
+        min-width: 40px;
+        min-height: 40px;
     }
 }
 </style>

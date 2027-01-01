@@ -409,8 +409,131 @@ class ReasoningStreamingTests(unittest.TestCase):
         final = next(p for p in out if isinstance(p, dict) and p.get("type") == "final")
         self.assertEqual(final["reasoning"], "思考第一段思考第二段")
         self.assertEqual(final["reply"], "正文")
+        self.assertIn("ttft_ms", final)
+        self.assertGreaterEqual(final["ttft_ms"], 0.0)
         types = [p if p == "[DONE]" else p.get("type") for p in out]
         self.assertEqual(types[-1], "[DONE]")
+
+    def test_nginx_sse_location_disables_buffering_and_compression(self):
+        from pathlib import Path
+
+        nginx_conf = Path(__file__).resolve().parents[2] / "deploy" / "nginx.conf"
+        text = nginx_conf.read_text(encoding="utf-8")
+        self.assertIn("api/agent/chat/.*/stream", text)
+        self.assertIn("gzip                      off;", text)
+        self.assertIn('proxy_set_header Accept-Encoding   "";', text)
+        self.assertIn("chunked_transfer_encoding on;", text)
+        self.assertIn("tcp_nodelay               on;", text)
+        self.assertIn('add_header X-Accel-Buffering       "no" always;', text)
+
+    def test_default_ai_config_isolated_from_proxy_extra_body(self):
+        from api.agent_chat import db as agent_db
+        from api.agent_chat.constants import (
+            CONFIG_KEY_DEFAULT_AI_API_KEY,
+            CONFIG_KEY_DEFAULT_AI_BASE_URL,
+            CONFIG_KEY_DEFAULT_AI_EXTRA_BODY,
+            CONFIG_KEY_DEFAULT_AI_MAX_TOKENS,
+            CONFIG_KEY_DEFAULT_AI_MODEL,
+            CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS,
+            CONFIG_KEY_EXTRA_BODY,
+            DEFAULT_AI_MAX_TOKENS,
+            DEFAULT_AI_TIMEOUT_SECONDS,
+        )
+
+        requested_keys = []
+
+        def _fake_get_values(keys):
+            requested_keys.extend(keys)
+            return {
+                CONFIG_KEY_DEFAULT_AI_API_KEY: "nv-key",
+                CONFIG_KEY_DEFAULT_AI_BASE_URL: "https://integrate.api.nvidia.com/v1",
+                CONFIG_KEY_DEFAULT_AI_MODEL: "meta/llama-3",
+                CONFIG_KEY_EXTRA_BODY: json.dumps({"enable_thinking": True}),
+            }
+
+        with mock.patch.object(agent_db, "_ensure_agent_chat_tables_sync", lambda: None), \
+             mock.patch.object(agent_db, "_get_system_config_values_sync", _fake_get_values):
+            cfg = agent_db._get_default_ai_config_sync()
+
+        self.assertNotIn(CONFIG_KEY_EXTRA_BODY, requested_keys)
+        self.assertEqual(cfg["extra_body"], {})
+        self.assertEqual(cfg["timeout_seconds"], DEFAULT_AI_TIMEOUT_SECONDS)
+        self.assertEqual(cfg["max_tokens"], DEFAULT_AI_MAX_TOKENS)
+
+        def _fake_get_custom(_keys):
+            return {
+                CONFIG_KEY_DEFAULT_AI_API_KEY: "nv-key",
+                CONFIG_KEY_DEFAULT_AI_BASE_URL: "https://integrate.api.nvidia.com/v1",
+                CONFIG_KEY_DEFAULT_AI_MODEL: "meta/llama-3",
+                CONFIG_KEY_DEFAULT_AI_TIMEOUT_SECONDS: "25",
+                CONFIG_KEY_DEFAULT_AI_MAX_TOKENS: "4096",
+                CONFIG_KEY_DEFAULT_AI_EXTRA_BODY: json.dumps({"chat_template_kwargs": {"thinking": False}}),
+            }
+
+        with mock.patch.object(agent_db, "_ensure_agent_chat_tables_sync", lambda: None), \
+             mock.patch.object(agent_db, "_get_system_config_values_sync", _fake_get_custom):
+            cfg2 = agent_db._get_default_ai_config_sync()
+
+        self.assertEqual(cfg2["timeout_seconds"], 25)
+        self.assertEqual(cfg2["max_tokens"], 4096)
+        self.assertEqual(cfg2["extra_body"], {"chat_template_kwargs": {"thinking": False}})
+
+    def test_stream_read_timeout_respects_configured_value(self):
+        from api.agent_chat import upstream as agent_upstream
+
+        captured = {}
+
+        class _CaptureClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, *args, **kwargs):
+                captured["timeout"] = kwargs.get("timeout")
+                resp = _FakeResponse(
+                    lines=[
+                        'data: {"choices":[{"delta":{"content":"ok"}}]}',
+                        "data: [DONE]",
+                    ]
+                )
+
+                class _CM:
+                    async def __aenter__(self_cm):
+                        return resp
+
+                    async def __aexit__(self_cm, *exc):
+                        return False
+
+                return _CM()
+
+        class _FakeReq:
+            headers = {}
+            app = None
+
+        async def _run():
+            out = []
+            async for evt in agent_upstream._iter_upstream_chat_events(
+                _FakeReq(),
+                base_url="https://example.test/v1",
+                api_keys=["k1"],
+                model="m1",
+                messages=[{"role": "user", "content": "hi"}],
+                timeout_seconds=35,
+                max_tokens=100,
+                temperature=0.7,
+            ):
+                out.append(evt)
+            return out
+
+        with mock.patch.object(agent_upstream.httpx, "AsyncClient", _CaptureClient):
+            asyncio.run(_run())
+
+        self.assertEqual(captured["timeout"].read, 35.0)
 
 
 class StreamModePolicyTests(unittest.TestCase):

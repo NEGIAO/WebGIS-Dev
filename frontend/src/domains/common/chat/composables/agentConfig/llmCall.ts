@@ -12,6 +12,8 @@ import {
     apiAgentChatProxyStream,
     apiAgentChatCompletionsStream,
     defaultProxyChatStream,
+    directOpenAIChat,
+    directOpenAIChatStream,
 } from '@/api/backend/agent';
 import { resolveStreamMode, shouldUseStream } from './streamPolicy';
 
@@ -125,7 +127,23 @@ export function createLlmCallMethod(config: any) {
                     tool_choice: 'auto',
                     stream_mode: streamMode,
                 };
-                // V3.7.7 批次 F：传入 onDelta 时走流式通道
+                const preferDirect = config.directBrowser !== false;
+                if (preferDirect) {
+                    try {
+                        if (onDelta && shouldUseStream(effectiveMode)) {
+                            return await directOpenAIChatStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
+                        }
+                        const directResult = await directOpenAIChat(streamPayload, { signal });
+                        rawData = directResult?.data || directResult || {};
+                        reply = String(rawData?.reply || '').trim();
+                        usedModel = String(rawData?.model || dc.model || '');
+                        return { reply, usedModel, rawData, quota: quotaData, cost: callCost };
+                    } catch (directErr: any) {
+                        if (!directErr?.canFallbackToProxy) throw directErr;
+                        console.warn('[Agent] Direct browser call failed, falling back to backend proxy:', directErr.message);
+                    }
+                }
+                // V3.7.7 批次 F：传入 onDelta 时走流式通道（或直连受阻自动回退）
                 if (onDelta && shouldUseStream(effectiveMode)) {
                     return await apiAgentChatProxyStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
                 }

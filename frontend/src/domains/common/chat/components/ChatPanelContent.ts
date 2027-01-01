@@ -18,7 +18,7 @@ import {
 	type ExtractPropTypes,
 	type SetupContext,
 } from 'vue';
-import { Bot as BotIcon, Download, History, Settings, SquarePen, Trash2, X } from '@lucide/vue';
+import { Bot as BotIcon, Download, History, MoreHorizontal, Settings, SquarePen, Trash2, X } from '@lucide/vue';
 
 import ChatConfigPanel from './ChatConfigPanel.vue';
 import ChatServiceStatus from './ChatServiceStatus.vue';
@@ -61,6 +61,7 @@ export default defineComponent({
 		BotIcon,
 		Download,
 		History,
+		MoreHorizontal,
 		Settings,
 		SquarePen,
 		Trash2,
@@ -79,6 +80,8 @@ export class Instance {
 	public isLoading = ref(false);
 	public showUserConfig = ref(false);
 	public showSessions = ref(false);
+	public showMoreMenu = ref(false);
+	public moreMenuRef = ref<HTMLElement | null>(null);
 	public clearConfirmArmed = ref(false);
 	public mapContextBadge = ref('');
 	public messageListRef = ref<any>(null);
@@ -100,6 +103,7 @@ export class Instance {
 	public handleRegenerate!: () => void;
 	public handleEditResend!: (payload: { index: number; content: string }) => void;
 	public handleRetry!: (msgIndex: number) => void;
+	public handleSwitchAndRetry!: (msgIndex: number) => Promise<void>;
 	public createNewSession!: () => void;
 	public switchSession!: (id: string) => void;
 	public renameSession!: (payload: { id: string; title: string }) => void;
@@ -179,6 +183,7 @@ export class Instance {
 		this.handleRegenerate = this.orchestrator.handleRegenerate;
 		this.handleEditResend = this.orchestrator.handleEditResend;
 		this.handleRetry = this.orchestrator.handleRetry;
+		this.handleSwitchAndRetry = this.orchestrator.handleSwitchAndRetry;
 
 		this.createNewSession = this.sessionActions.createNewSession;
 		this.switchSession = this.sessionActions.switchSession;
@@ -239,6 +244,20 @@ export class Instance {
 		};
 	};
 
+	private onDocClick = (e: MouseEvent) => {
+		if (!this.showMoreMenu.value) return;
+		const wrap = this.moreMenuRef.value;
+		if (wrap && !wrap.contains(e.target as Node)) {
+			this.showMoreMenu.value = false;
+		}
+	};
+
+	private onDocKeydown = (e: KeyboardEvent) => {
+		if (e.key === 'Escape' && this.showMoreMenu.value) {
+			this.showMoreMenu.value = false;
+		}
+	};
+
 	private init() {
 		const flushPendingPrompt = () => {
 			if (this.isLoading.value) return;
@@ -250,6 +269,8 @@ export class Instance {
 		};
 
 		onMounted(async () => {
+			document.addEventListener('click', this.onDocClick, true);
+			document.addEventListener('keydown', this.onDocKeydown);
 			this.mapContextApi.resetMapContextSession();
 			this.orchestrator.refreshMapContextBadge();
 
@@ -278,6 +299,8 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			document.removeEventListener('click', this.onDocClick, true);
+			document.removeEventListener('keydown', this.onDocKeydown);
 			this.sessionActions.disposeTimers();
 			this.orchestrator.dispose();
 			this.gisCommander.value?.dispose?.();
@@ -340,6 +363,7 @@ export class Instance {
 
 	public handleOpenConfig = async () => {
 		this.showSessions.value = false;
+		this.showMoreMenu.value = false;
 		if (!this.showUserConfig.value) {
 			this.showUserConfig.value = true;
 			await this.config.loadUserConfig(false);
@@ -348,17 +372,34 @@ export class Instance {
 	};
 
 	public toggleSessions = () => {
+		this.showMoreMenu.value = false;
 		this.showSessions.value = !this.showSessions.value;
 		if (this.showSessions.value) this.showUserConfig.value = false;
 	};
 
 	public toggleUserConfig = async () => {
+		this.showMoreMenu.value = false;
 		this.showUserConfig.value = !this.showUserConfig.value;
 		if (this.showUserConfig.value) {
 			this.showSessions.value = false;
 			await this.config.loadUserConfig(false);
 			await this.config.loadAvailableModels(false);
 		}
+	};
+
+	public toggleMoreMenu = () => {
+		this.showMoreMenu.value = !this.showMoreMenu.value;
+	};
+
+	public handleExportFromMenu = () => {
+		this.showMoreMenu.value = false;
+		this.exportConversation();
+	};
+
+	public handleClearFromMenu = () => {
+		const wasArmed = this.clearConfirmArmed.value;
+		this.clearHistory();
+		if (wasArmed) this.showMoreMenu.value = false;
 	};
 
 	private requestQuotaRefresh() {

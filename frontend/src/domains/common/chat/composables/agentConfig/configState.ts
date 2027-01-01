@@ -7,7 +7,7 @@
  */
 
 import { computed, reactive } from 'vue';
-import { streamModeRef } from './streamPolicy';
+import { directBrowserRef, streamModeRef } from './streamPolicy';
 
 /** localStorage 键名模板：按路由模式隔离（避免跨模式模型误用）。
  * direct 模式（默认 AI/个人 Key）使用 :v2 后缀——旧 key 曾被"选中即生效"与
@@ -164,6 +164,8 @@ export function createConfigState(): any {
         upstreamModels: [],
         /** V3.7.25：用户流式模式偏好（default/auto/on/off），与配置面板共享响应式引用 */
         streamMode: streamModeRef,
+        /** 个人 Key 模式是否优先由浏览器直连上游（默认开启，失败自动回退后端代理） */
+        directBrowser: directBrowserRef,
         /** V3.7.25：管理员流式默认值（auto/on/off），由 /chat/config 下发；用户偏好 default 时继承此值 */
         adminStreamMode: 'auto',
 

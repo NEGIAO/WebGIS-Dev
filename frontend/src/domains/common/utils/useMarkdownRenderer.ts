@@ -73,6 +73,16 @@ const dompurifyLib = ref<any>(null);
 const katexLib = ref<any>(null);
 const libsReady = ref(false);
 
+/** 流式渲染开关（同步单线程安全）：为 true 时禁用 highlightAuto 与异步语言包加载 */
+let isStreamingRender = false;
+/** 流式已完成块 HTML 缓存：只重解析增长中的最后一个块，避免 O(N²) 帧耗时 */
+const STREAM_BLOCK_CACHE_LIMIT = 256;
+const streamBlockCache = new Map<string, string>();
+
+export interface RenderMarkdownOptions {
+    streaming?: boolean;
+}
+
 // ========== KaTeX 数学公式渲染 ==========
 
 /**
@@ -340,7 +350,8 @@ function normalizeLang(lang: any) {
     const lower = lang.trim().toLowerCase();
     const mapped = HLJS_ALIAS_MAP[lower] || lower;
     if (hljsInstance?.getLanguage?.(mapped)) return mapped;
-    if (HLJS_LANG_LOADERS[mapped]) {
+    // 流式阶段不触发异步语言包加载与 hljsVersion 刷新，待流结束精排时补齐高亮
+    if (!isStreamingRender && HLJS_LANG_LOADERS[mapped]) {
         ensureHljsLanguage(mapped);
         return '';
     }
@@ -355,7 +366,8 @@ function highlightCode(code: string, lang: string) {
             // 某些语言包可能缺失，降级处理
         }
     }
-    if (hljsInstance && code.length > 40 && loadedHljsLangs.size > 0) {
+    // 流式阶段跳过 highlightAuto（避免每帧对增长中的代码块执行多语言启发式扫描）
+    if (!isStreamingRender && hljsInstance && code.length > 40 && loadedHljsLangs.size > 0) {
         try {
             return hljsInstance.highlightAuto(code).value;
         } catch (_e) {
@@ -596,82 +608,163 @@ function sanitizeHtml(html: string, plainFallback?: string) {
 }
 
 /**
+ * 将流式 Markdown 文本拆分为「已闭合稳定块」与「增长中的尾块」。
+ * 仅在 fenced code block（```/~~~）与块级公式（$$）之外的空行处切分，
+ * 确保代码块与公式块不被腰斩；流结束时仍会走一次完整全文精排。
+ */
+function splitStreamingMarkdownBlocks(text: string): { completed: string[]; tail: string } {
+    if (!text) return { completed: [], tail: '' };
+    const lines = text.split('\n');
+    const completed: string[] = [];
+    let current: string[] = [];
+    let fenceChar = '';
+    let fenceLen = 0;
+    let inDisplayMath = false;
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmedStart = line.trimStart();
+
+        if (!inDisplayMath) {
+            const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmedStart);
+            if (fenceMatch) {
+                const marker = fenceMatch[1];
+                if (!fenceChar) {
+                    fenceChar = marker[0];
+                    fenceLen = marker.length;
+                } else if (marker[0] === fenceChar && marker.length >= fenceLen && trimmedStart.slice(marker.length).trim() === '') {
+                    fenceChar = '';
+                    fenceLen = 0;
+                }
+            }
+        }
+
+        if (!fenceChar) {
+            const mathMatches = line.match(/\$\$/g);
+            if (mathMatches && mathMatches.length % 2 === 1) {
+                inDisplayMath = !inDisplayMath;
+            }
+        }
+
+        if (!fenceChar && !inDisplayMath && line.trim() === '') {
+            if (current.length > 0) {
+                completed.push(current.join('\n'));
+                current = [];
+            }
+            continue;
+        }
+
+        current.push(line);
+    }
+
+    return {
+        completed,
+        tail: current.join('\n'),
+    };
+}
+
+function renderMarkdownFragment(fragment: string, streaming: boolean): string {
+    const trimmed = String(fragment || '').trim();
+    if (!trimmed) return '';
+
+    const prevStreaming = isStreamingRender;
+    isStreamingRender = streaming;
+    try {
+        let html: string;
+        if (looksLikeHtml(trimmed)) {
+            html = sanitizeHtml(trimmed);
+        } else if (markedLib.value && typeof markedLib.value.parse === 'function') {
+            try {
+                // 数学公式提取 → marked 解析 → DOMPurify 消毒 → KaTeX 渲染回代
+                const ctx = createMathContext();
+                const mathMasked = extractMathExpressions(trimmed, ctx);
+                const preprocessed = normalizeEmphasisSpacing(mathMasked);
+                const parsed = markedLib.value.parse(preprocessed);
+                html = sanitizeHtml(parsed, trimmed);
+                if (katexLib.value && ctx.store.size > 0) {
+                    html = renderMathInHtml(html, katexLib.value, ctx.store);
+                }
+            } catch (_e) {
+                html = escapeHtml(trimmed).replace(/\n/g, '<br/>');
+            }
+        } else {
+            html = escapeHtml(trimmed).replace(/\n/g, '<br/>');
+        }
+        return html || escapeHtml(trimmed).replace(/\n/g, '<br/>');
+    } finally {
+        isStreamingRender = prevStreaming;
+    }
+}
+
+function renderStreamingMarkdown(trimmed: string): string {
+    // 短文本或未就绪时直接走单次轻量渲染，避免无意义的切分开销
+    if (trimmed.length < 320 || !markedLib.value || typeof markedLib.value.parse !== 'function') {
+        return renderMarkdownFragment(trimmed, true);
+    }
+
+    const { completed, tail } = splitStreamingMarkdownBlocks(trimmed);
+    if (completed.length === 0) {
+        return renderMarkdownFragment(trimmed, true);
+    }
+
+    const cachePrefix = `${libsReady.value ? 1 : 0}|${hljsVersion.value}|`;
+    const parts: string[] = [];
+
+    for (let i = 0; i < completed.length; i++) {
+        const block = completed[i];
+        const key = `${cachePrefix}${block}`;
+        let cached = streamBlockCache.get(key);
+        if (cached === undefined) {
+            cached = renderMarkdownFragment(block, true);
+            if (streamBlockCache.size >= STREAM_BLOCK_CACHE_LIMIT) {
+                streamBlockCache.clear();
+            }
+            streamBlockCache.set(key, cached);
+        }
+        parts.push(cached);
+    }
+
+    if (tail.trim()) {
+        parts.push(renderMarkdownFragment(tail, true));
+    }
+
+    return parts.join('');
+}
+
+/**
  * 渲染 Agent 回答内容为 HTML
  * @param {string} rawContent - 原始 LLM 回复文本
+ * @param {RenderMarkdownOptions} [options] - 渲染选项（streaming=true 启用分块缓存与轻量高亮）
  * @returns {string} 安全的 HTML 字符串
  */
-function renderAnswerHtml(rawContent: any) {
+function renderAnswerHtml(rawContent: any, options?: RenderMarkdownOptions) {
     const { answer } = parseThinkAndAnswer(rawContent);
     const trimmed = String(answer || '').trim();
 
     if (!trimmed) return '<p style="color:#999">（正在组织回答...）</p>';
 
-    let html;
-
-    if (looksLikeHtml(trimmed)) {
-        // 原始 HTML 分支：内容可能来自 LLM 输出（可被 prompt 注入操纵）或工具结果回显
-        // （图层名、搜索关键字等用户可控字符串），因此与 markdown 路径同等对待，
-        // 必须过白名单净化——原「直接透传」等于绕过 DOMPurify。
-        html = sanitizeHtml(trimmed);
-    } else if (markedLib.value && typeof markedLib.value.parse === 'function') {
-        try {
-            // 数学公式提取 → marked 解析 → DOMPurify 消毒 → KaTeX 渲染回代
-            // 顺序：KaTeX 渲染在 sanitize 之后，避免其 output 的 style/mathML 标签被误杀
-            const ctx = createMathContext();
-            const mathMasked = extractMathExpressions(trimmed, ctx);
-            // V3.7.16：LLM 常在加粗星号内侧多打空格（如 `** favorable**`），
-            // CommonMark 不认这种语法；在 marked 解析前归一化（公式已遮蔽、代码受保护）
-            const preprocessed = normalizeEmphasisSpacing(mathMasked);
-            const parsed = markedLib.value.parse(preprocessed);
-            // 先消毒（占位符是纯文本，安全通过）；降级时用原文而非 parsed，
-            // 避免 <p> 等结构标签以字面量出现在回复气泡中
-            html = sanitizeHtml(parsed, trimmed);
-            // 再用 KaTeX 渲染数学公式（在 sanitize 之后，避免 KaTeX HTML 被杀）
-            if (katexLib.value) {
-                html = renderMathInHtml(html, katexLib.value, ctx.store);
-            }
-        } catch (_e) {
-            html = escapeHtml(trimmed).replace(/\n/g, '<br/>');
-        }
-    } else {
-        // marked 未加载的 fallback
-        html = escapeHtml(trimmed).replace(/\n/g, '<br/>');
+    if (options?.streaming) {
+        return renderStreamingMarkdown(trimmed);
     }
 
-    // 兜底：净化后为空（内容全被白名单过滤）时降级为纯文本，避免空气泡
-    return html || escapeHtml(trimmed).replace(/\n/g, '<br/>');
+    return renderMarkdownFragment(trimmed, false);
 }
 
 /**
  * 渲染 Think 内容为 HTML（支持嵌套 markdown）
  * @param {string} rawContent - 原始 LLM 回复文本
+ * @param {RenderMarkdownOptions} [options] - 渲染选项（streaming=true 启用分块缓存与轻量高亮）
  * @returns {string} 格式化后的 HTML
  */
-function renderThinkHtml(rawContent: any) {
+function renderThinkHtml(rawContent: any, options?: RenderMarkdownOptions) {
     const { think } = parseThinkAndAnswer(rawContent);
     if (!think) return '';
 
-    // Think 内容也支持 markdown 渲染（模型可能在思考中使用列表/代码块）
-    if (markedLib.value && typeof markedLib.value.parse === 'function') {
-        try {
-            // 数学公式提取 → marked 解析 → DOMPurify 消毒 → KaTeX 渲染回代
-            const ctx = createMathContext();
-            const mathMasked = extractMathExpressions(think, ctx);
-            const preprocessed = normalizeEmphasisSpacing(mathMasked);
-            const parsed = markedLib.value.parse(preprocessed);
-            // 先消毒（占位符是纯文本，安全通过）；降级时用原文而非 parsed
-            let html = sanitizeHtml(parsed, think);
-            // 再用 KaTeX 渲染数学公式（在 sanitize 之后）
-            if (katexLib.value) {
-                html = renderMathInHtml(html, katexLib.value, ctx.store);
-            }
-            return html || escapeHtml(think).replace(/\n/g, '<br/>');
-        } catch (_e) {
-            // fallback
-        }
+    if (options?.streaming) {
+        return renderStreamingMarkdown(think);
     }
 
-    return escapeHtml(think).replace(/\n/g, '<br/>');
+    return renderMarkdownFragment(think, false);
 }
 
 /**

@@ -44,21 +44,9 @@ import 'katex/dist/katex.min.css';
 import { useMarkdownRenderer } from '@common/utils/useMarkdownRenderer';
 import { formatTimeShort } from '@common/utils/datetime';
 import { useLocale } from '@common/app/useLocale';
+import { computeChatTurnMeta, type ChatTurnMeta as TurnMeta } from '@common/chat/composables/chatStreamHelpers';
 
-type EmitsType = ('suggest' | 'regenerate' | 'edit-resend' | 'retry' | 'open-config')[];
-
-interface TurnMeta {
-	isTurnStart: boolean;
-	isTurnEnd: boolean;
-	isInTurn: boolean;
-	isTurnStreaming: boolean;
-	headerModel: string;
-	headerTime: unknown;
-	turnElapsedMs: number;
-	turnTotalTokens: number;
-	turnHasFallback: boolean;
-	turnCopyIndex: number;
-}
+type EmitsType = ('suggest' | 'regenerate' | 'edit-resend' | 'retry' | 'switch-and-retry' | 'open-config')[];
 
 const propDefine = {
 	messages: { type: Array as PropType<any[]>, required: true as const },
@@ -94,7 +82,7 @@ export default defineComponent({
 		Wrench,
 	},
 	props: propDefine,
-	emits: ['suggest', 'regenerate', 'edit-resend', 'retry', 'open-config'],
+	emits: ['suggest', 'regenerate', 'edit-resend', 'retry', 'switch-and-retry', 'open-config'],
 	setup(props, ctx) {
 		return new Instance(props, ctx);
 	},
@@ -125,10 +113,12 @@ export class Instance {
 	private copiedTimer: ReturnType<typeof setTimeout> | null = null;
 	private thinkingTicker: ReturnType<typeof setInterval> | null = null;
 	private resizeObserver: ResizeObserver | null = null;
+	private resizeScrollRafId: number | null = null;
 	private isPinnedToBottom = true;
 	private isProgrammaticScroll = false;
 	private programmaticResetTimer: number | null = null;
 	private lastScrollTop = 0;
+	private hasActiveThinking: ComputedRef<boolean>;
 
 	/** 已完成消息渲染缓存（不随流式吐字抖动被清空） */
 	private htmlCache = new Map<string, string>();
@@ -182,80 +172,12 @@ export class Instance {
 		this.ready = md.ready;
 		this.hljsVersion = md.hljsVersion;
 
-		this.turnMeta = computed<TurnMeta[]>(() => this.computeTurnMeta(this.props.messages));
+		this.turnMeta = computed<TurnMeta[]>(() => computeChatTurnMeta(this.props.messages, this.props.isLoading));
+		this.hasActiveThinking = computed(() =>
+			this.props.messages.some((m: any) => m?.streamingState === 'thinking'),
+		);
 
 		this.init();
-	}
-
-	private computeTurnMeta(list: any[]): TurnMeta[] {
-		const result: TurnMeta[] = new Array(list.length);
-		let i = 0;
-		while (i < list.length) {
-			const msg = list[i];
-			if (msg?.role !== 'assistant') {
-				result[i] = {
-					isTurnStart: false,
-					isTurnEnd: false,
-					isInTurn: false,
-					isTurnStreaming: false,
-					headerModel: '',
-					headerTime: msg?.time,
-					turnElapsedMs: 0,
-					turnTotalTokens: 0,
-					turnHasFallback: false,
-					turnCopyIndex: -1,
-				};
-				i++;
-				continue;
-			}
-
-			// 欢迎语（index === 0）保持独立，不与后续真实对话合并
-			const start = i;
-			let end = i;
-			if (i > 0) {
-				while (end + 1 < list.length && list[end + 1]?.role === 'assistant') {
-					end++;
-				}
-			}
-
-			let headerModel = '';
-			let turnElapsedMs = 0;
-			let turnTotalTokens = 0;
-			let turnHasFallback = false;
-			let turnCopyIndex = -1;
-			let anyStreaming = false;
-			for (let k = start; k <= end; k++) {
-				const item = list[k];
-				if (item?.model) headerModel = String(item.model);
-				if (Number.isFinite(Number(item?.elapsedMs))) turnElapsedMs += Number(item.elapsedMs);
-				if (Number.isFinite(Number(item?.durationMs))) turnElapsedMs += Number(item.durationMs);
-				if (Number.isFinite(Number(item?.usage?.total_tokens))) turnTotalTokens += Number(item.usage.total_tokens);
-				if (item?.streamFallback) turnHasFallback = true;
-				if (!item?.isToolStatus && String(item?.content || '').trim()) turnCopyIndex = k;
-				if (item?.streamingState) anyStreaming = true;
-			}
-
-			const isLastTurn = end === list.length - 1;
-			const isTurnStreaming = anyStreaming || (isLastTurn && this.props.isLoading && start > 0);
-			const headerTime = list[end]?.time || list[start]?.time;
-
-			for (let k = start; k <= end; k++) {
-				result[k] = {
-					isTurnStart: k === start,
-					isTurnEnd: k === end,
-					isInTurn: true,
-					isTurnStreaming,
-					headerModel,
-					headerTime,
-					turnElapsedMs,
-					turnTotalTokens,
-					turnHasFallback,
-					turnCopyIndex,
-				};
-			}
-			i = end + 1;
-		}
-		return result;
 	}
 
 	private init() {
@@ -288,13 +210,20 @@ export class Instance {
 		);
 
 		watch(
-			() => this.props.isLoading,
-			(loading) => {
-				if (loading) {
+			() => this.hasActiveThinking.value,
+			(thinking) => {
+				if (thinking) {
 					this.ensureThinkingTicker();
 				} else {
 					this.stopThinkingTicker();
 				}
+			},
+			{ immediate: true },
+		);
+
+		watch(
+			() => this.props.isLoading,
+			() => {
 				this.scrollToBottom(false);
 			},
 		);
@@ -331,12 +260,26 @@ export class Instance {
 		if (!inner) return;
 		this.resizeObserver = new ResizeObserver(() => {
 			if (!this.isPinnedToBottom || this.heroMode.value) return;
-			this.performInstantScrollToBottom();
+			if (this.resizeScrollRafId !== null) return;
+			if (typeof requestAnimationFrame !== 'function') {
+				this.performInstantScrollToBottom();
+				return;
+			}
+			this.resizeScrollRafId = requestAnimationFrame(() => {
+				this.resizeScrollRafId = null;
+				if (this.isPinnedToBottom && !this.heroMode.value) {
+					this.performInstantScrollToBottom();
+				}
+			});
 		});
 		this.resizeObserver.observe(inner);
 	}
 
 	private teardownResizeObserver() {
+		if (this.resizeScrollRafId !== null && typeof cancelAnimationFrame === 'function') {
+			cancelAnimationFrame(this.resizeScrollRafId);
+		}
+		this.resizeScrollRafId = null;
 		if (this.resizeObserver) {
 			this.resizeObserver.disconnect();
 			this.resizeObserver = null;
@@ -347,10 +290,9 @@ export class Instance {
 		if (this.thinkingTicker) return;
 		this.thinkingNowMs.value = Date.now();
 		this.thinkingTicker = setInterval(() => {
-			const hasActiveThinking = this.props.messages.some((m: any) => m?.streamingState === 'thinking');
-			if (hasActiveThinking) {
+			if (this.hasActiveThinking.value) {
 				this.thinkingNowMs.value = Date.now();
-			} else if (!this.props.isLoading) {
+			} else {
 				this.stopThinkingTicker();
 			}
 		}, 250);
@@ -363,18 +305,23 @@ export class Instance {
 		}
 	}
 
-	private cachedRender(prefix: string, content: string, renderFn: (c: string) => string, isStreaming = false) {
+	private cachedRender(
+		prefix: string,
+		content: string,
+		renderFn: (c: string, opts?: { streaming?: boolean }) => string,
+		isStreaming = false,
+	) {
 		const key = `${this.ready.value ? 1 : 0}|${this.hljsVersion.value}|${prefix}|${content}`;
 		if (isStreaming) {
 			const prev = this.streamingCache.get(prefix);
 			if (prev && prev.key === key) return prev.html;
-			const html = renderFn(content);
+			const html = renderFn(content, { streaming: true });
 			this.streamingCache.set(prefix, { key, html });
 			return html;
 		}
 		const hit = this.htmlCache.get(key);
 		if (hit !== undefined) return hit;
-		const html = renderFn(content);
+		const html = renderFn(content, { streaming: false });
 		if (this.htmlCache.size > 400) this.htmlCache.clear();
 		this.htmlCache.set(key, html);
 		return html;
@@ -403,6 +350,12 @@ export class Instance {
 		const total = Number(tokens);
 		if (!Number.isFinite(total) || total <= 0) return '';
 		return `${Math.round(total)} tok`;
+	};
+
+	public formatTokensPerSec = (tps: unknown): string => {
+		const value = Number(tps);
+		if (!Number.isFinite(value) || value <= 0) return '';
+		return `${Math.round(value)} tok/s`;
 	};
 
 	public thinkHeaderLabel = (msg: any): string => {
